@@ -6,7 +6,7 @@ services:
     container_name: websearch-all-in-one
     build:
       context: ..
-      dockerfile: all-in-one/Dockerfile
+      dockerfile: dockerbuild/Dockerfile
     restart: unless-stopped
     env_file:
       - ../.env

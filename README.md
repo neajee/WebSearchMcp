@@ -8,7 +8,7 @@ Self-hosted search and page-fetching layer for AI applications. One MCP endpoint
 .
 ├── src/web_search_mcp/       # Python MCP server, cache, fetch, logging and console API
 ├── frontend/                 # React + Vite + Tailwind console (builds to frontend/dist/index.html)
-├── all-in-one/               # Production image: MCP + SearXNG + Valkey in one container
+├── dockerbuild/              # Production image: MCP + SearXNG + Valkey in one container
 │   ├── Dockerfile
 │   ├── compose.yaml
 │   ├── start.py
@@ -38,7 +38,7 @@ The all-in-one image runs MCP, SearXNG and Valkey under one supervisor, with per
 
 ```bash
 cp .env.example .env    # edit proxies and CORS origins if needed
-cd all-in-one
+cd dockerbuild
 docker compose up -d --build
 ```
 
@@ -141,7 +141,7 @@ Writes return `202` with a pending status. The all-in-one supervisor watches the
 All-in-one:
 
 ```bash
-cd all-in-one
+cd dockerbuild
 docker compose ps
 docker compose logs -f
 docker compose down

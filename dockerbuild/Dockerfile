@@ -19,8 +19,8 @@ COPY --from=valkey /lib/ld-musl-x86_64.so.1 /opt/valkey/ld-musl.so.1
 COPY --from=valkey /usr/lib/libssl.so.3 /opt/valkey/lib/libssl.so.3
 COPY --from=valkey /usr/lib/libcrypto.so.3 /opt/valkey/lib/libcrypto.so.3
 COPY --from=valkey /usr/lib/libgcc_s.so.1 /opt/valkey/lib/libgcc_s.so.1
-COPY all-in-one/settings.yml /opt/searxng-settings.yml
-COPY all-in-one/start.py /opt/start.py
+COPY dockerbuild/settings.yml /opt/searxng-settings.yml
+COPY dockerbuild/start.py /opt/start.py
 COPY frontend/dist/index.html /opt/websearch/index.html
 RUN sed -i 's@valkey://searxng-valkey:6379/0@valkey://127.0.0.1:6379/0@' /opt/searxng-settings.yml \
     && mkdir -p /data/valkey /data/mcp /data/logs /opt/websearch
