@@ -13,8 +13,6 @@ Self-hosted search and page-fetching layer for AI applications. One MCP endpoint
 │   ├── compose.yaml
 │   ├── start.py
 │   └── settings.yml
-├── compose.yaml              # MCP-only deployment (uses external SearXNG)
-├── Dockerfile                # MCP-only image
 ├── pyproject.toml
 ├── .env.example
 └── README.md
@@ -24,7 +22,7 @@ Runtime data is not committed: `data/` holds the DuckDB database, and `frontend/
 
 ## Quick start
 
-Build the console first. Both Docker images copy `frontend/dist/index.html`; in a local Python run the server also reads that file directly.
+Build the console first. The Docker image copies `frontend/dist/index.html`; in a local Python run the server also reads that file directly.
 
 ```bash
 cd frontend
@@ -32,7 +30,7 @@ npm ci
 npm run build        # outputs frontend/dist/index.html
 ```
 
-### All-in-one (recommended)
+### All-in-one
 
 The all-in-one image runs MCP, SearXNG and Valkey under one supervisor, with persistent data in the `websearch-data` Docker volume. It builds the `websearch:local` image and runs as container `websearch`.
 
@@ -48,18 +46,6 @@ docker compose up -d --build
 
 The source build uses the Aliyun PyPI mirror. Override it with `docker compose build --build-arg PIP_INDEX_URL=https://pypi.mirrors.ustc.edu.cn/simple/` if needed.
 
-### MCP-only
-
-Start SearXNG first, then from the repository root:
-
-```bash
-cp .env.example .env
-docker compose up -d --build
-docker compose logs -f mcp
-```
-
-SearXNG must be on Docker network `searxng_default` with internal endpoint `http://searxng-core:8080`. The host port binds to `0.0.0.0:50053` for LAN clients; browser origins are limited by `MCP_CORS_ORIGINS`.
-
 ## Console UI
 
 The root `/` page is a React + Tailwind CSS single-page app in `frontend/`:
@@ -70,7 +56,7 @@ The root `/` page is a React + Tailwind CSS single-page app in `frontend/`:
 
 `npm run build` writes a self-contained `frontend/dist/index.html`; nothing is generated inside `src/`. At runtime the server resolves the file in this order:
 
-1. `MCP_CONSOLE_HTML` environment variable (set to `/opt/websearch/index.html` in both images)
+1. `MCP_CONSOLE_HTML` environment variable (set to `/opt/websearch/index.html` in the Docker image)
 2. `<repo>/frontend/dist/index.html` when running from a source checkout
 3. `/opt/websearch/index.html`
 
@@ -138,20 +124,10 @@ Writes return `202` with a pending status. The all-in-one supervisor watches the
 
 ## Operate
 
-All-in-one:
-
 ```bash
 cd deploy
 docker compose ps
 docker compose logs -f
-docker compose down
-```
-
-MCP-only:
-
-```bash
-docker compose ps
-docker compose pull --ignore-buildable
 docker compose down
 ```
 
