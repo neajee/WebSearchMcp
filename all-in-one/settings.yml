@@ -1,0 +1,14 @@
+use_default_settings: true
+
+server:
+  secret_key: "local-development-placeholder"
+  limiter: false
+  public_instance: false
+
+search:
+  formats:
+    - html
+    - json
+
+valkey:
+  url: valkey://searxng-valkey:6379/0

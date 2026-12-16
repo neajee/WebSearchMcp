@@ -1,0 +1,26 @@
+name: websearch-all-in-one
+
+services:
+  search:
+    image: websearch-all-in-one:local
+    container_name: websearch-all-in-one
+    build:
+      context: ..
+      dockerfile: all-in-one/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      SEARXNG_URL: http://127.0.0.1:8080
+      SEARCH_CACHE_DB: /data/mcp/search.duckdb
+      MCP_LEGACY_LOG_DIR: /data/logs
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - "0.0.0.0:50053:8000"
+    volumes:
+      - search-data:/data
+
+volumes:
+  search-data:
+    name: websearch-data
