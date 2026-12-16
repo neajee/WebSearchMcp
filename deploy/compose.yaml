@@ -1,12 +1,12 @@
-name: websearch-all-in-one
+name: websearch
 
 services:
   search:
-    image: websearch-all-in-one:local
-    container_name: websearch-all-in-one
+    image: websearch:local
+    container_name: websearch
     build:
       context: ..
-      dockerfile: dockerbuild/Dockerfile
+      dockerfile: deploy/Dockerfile
     restart: unless-stopped
     env_file:
       - ../.env

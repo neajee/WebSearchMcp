@@ -8,7 +8,7 @@ Self-hosted search and page-fetching layer for AI applications. One MCP endpoint
 .
 ├── src/web_search_mcp/       # Python MCP server, cache, fetch, logging and console API
 ├── frontend/                 # React + Vite + Tailwind console (builds to frontend/dist/index.html)
-├── dockerbuild/              # Production image: MCP + SearXNG + Valkey in one container
+├── deploy/                   # Production image: MCP + SearXNG + Valkey in one container
 │   ├── Dockerfile
 │   ├── compose.yaml
 │   ├── start.py
@@ -34,11 +34,11 @@ npm run build        # outputs frontend/dist/index.html
 
 ### All-in-one (recommended)
 
-The all-in-one image runs MCP, SearXNG and Valkey under one supervisor, with persistent data in the `websearch-data` Docker volume.
+The all-in-one image runs MCP, SearXNG and Valkey under one supervisor, with persistent data in the `websearch-data` Docker volume. It builds the `websearch:local` image and runs as container `websearch`.
 
 ```bash
 cp .env.example .env    # edit proxies and CORS origins if needed
-cd dockerbuild
+cd deploy
 docker compose up -d --build
 ```
 
@@ -141,7 +141,7 @@ Writes return `202` with a pending status. The all-in-one supervisor watches the
 All-in-one:
 
 ```bash
-cd dockerbuild
+cd deploy
 docker compose ps
 docker compose logs -f
 docker compose down

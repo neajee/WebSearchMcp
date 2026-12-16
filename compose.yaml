@@ -3,6 +3,7 @@ name: websearch-mcp
 services:
   mcp:
     build: .
+    image: websearch-mcp:local
     container_name: websearch-mcp
     restart: unless-stopped
     user: "${MCP_UID:-1000}:${MCP_GID:-1000}"
