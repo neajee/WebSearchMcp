@@ -367,7 +367,7 @@ export function SettingsView({ onToast }: SettingsViewProps) {
               const value = event.target.value
               setForm((current) => (current ? { ...current, fetchProxies: value } : current))
             }}
-            placeholder={'http://192.168.1.30:7890\nhttp://192.168.1.30:7891'}
+            placeholder={'http://127.0.0.1:7890\nhttp://127.0.0.1:7891'}
             spellCheck={false}
             disabled={saving}
           />

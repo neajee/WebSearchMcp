@@ -14,7 +14,7 @@ if __name__ == "__main__":
         origin.strip()
         for origin in os.getenv(
             "MCP_CORS_ORIGINS",
-            "http://localhost:8090,http://127.0.0.1:8090,https://deepseek-ai.github.io,null",
+            "http://localhost:8090,http://127.0.0.1:8090,null",
         ).split(",")
         if origin.strip()
     ]
