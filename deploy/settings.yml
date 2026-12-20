@@ -9,6 +9,11 @@ search:
   formats:
     - html
     - json
+  timeout_limit: 3.0
+  early_stop_grace: 0.75
+  ban_time_on_fail: 60
+  max_ban_time_on_fail: 600
 
-valkey:
-  url: valkey://searxng-valkey:6379/0
+engines:
+  - name: "bing"
+    disabled: false

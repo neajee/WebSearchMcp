@@ -37,6 +37,8 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
   const [timeRange, setTimeRange] = useState('')
   const [language, setLanguage] = useState('zh-CN')
   const [url, setUrl] = useState('')
+  const [maxChars, setMaxChars] = useState('12000')
+  const [forceRender, setForceRender] = useState(false)
   const [searching, setSearching] = useState(false)
   const [fetching, setFetching] = useState(false)
   const [output, setOutput] = useState<OutputState>(IDLE_OUTPUT)
@@ -58,12 +60,25 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
     setSearching(true)
     setOutput({ text: '正在搜索，请稍候…', status: '请求中', tone: 'loading' })
     try {
-      const result = await cacheApi.testSearch({
-        query: queries,
-        time_range: timeRange || undefined,
-        language: language.trim() || undefined,
-      })
-      const elapsed = typeof result.playground_ms === 'number' ? ` · ${result.playground_ms} ms` : ''
+      const result = await cacheApi.testSearch(
+        {
+          query: queries,
+          time_range: timeRange || undefined,
+          language: language.trim() || undefined,
+        },
+        (event, data) => {
+          if (event === 'cached') {
+            const count = Array.isArray(data.results) ? data.results.length : 0
+            setOutput({
+              text: JSON.stringify(data, null, 2),
+              status: `相似缓存预览 · ${count} 条 · 正在补充新鲜结果…`,
+              tone: 'loading',
+            })
+          }
+        },
+      )
+      const timingTotal = (result as { timings?: { total_ms?: number } }).timings?.total_ms
+      const elapsed = typeof timingTotal === 'number' ? ` · ${timingTotal} ms` : ''
       const resultCount = Array.isArray(result.results) ? result.results.length : null
       setOutput({
         text: JSON.stringify(result, null, 2),
@@ -88,20 +103,35 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
     setFetching(true)
     setOutput({ text: '正在抓取网页并转换为 Markdown…', status: '请求中', tone: 'loading' })
     try {
-      const result = await cacheApi.testFetch({ url: target })
-      if (typeof result.error === 'string' && result.error) {
+      const parsedMaxChars = Number(maxChars)
+      const result = await cacheApi.testFetch({
+        url: target,
+        render: forceRender || undefined,
+        max_chars:
+          Number.isFinite(parsedMaxChars) && parsedMaxChars >= 500
+            ? Math.min(50000, Math.floor(parsedMaxChars))
+            : undefined,
+      })
+      const item = result.results[0]
+      if (!item || item.status === 'error') {
         setOutput({
           text: JSON.stringify(result, null, 2),
-          status: result.error_type ? `抓取失败 · ${result.error_type}` : '抓取失败',
+          status: item?.error_code ? `抓取失败 · ${item.error_code}` : '抓取失败',
           tone: 'error',
         })
       } else {
-        const elapsed = typeof result.elapsed_ms === 'number' ? ` · ${result.elapsed_ms} ms` : ''
-        const cached = result.cache_status === 'hit' ? ' · 缓存命中' : ''
-        const requiresJs = Boolean(result.requires_js)
+        const elapsed = ` · ${item.ms} ms`
+        const cached = item.cache_status === 'hit' ? ' · 缓存命中' : ''
+        const requiresJs = Boolean(item.requires_js)
+        const rendered = item.method === 'obscura'
+        const truncated = item.truncated ? ' · 已截断' : ''
         setOutput({
           text: JSON.stringify(result, null, 2),
-          status: requiresJs ? `需要 JavaScript 渲染${cached}` : `完成${elapsed}${cached}`,
+          status: requiresJs
+            ? `需要 JavaScript 渲染${cached}${truncated}`
+            : rendered
+              ? `已由 Obscura 渲染${elapsed}${cached}${truncated}`
+              : `完成${elapsed}${cached}${truncated}`,
           tone: requiresJs ? 'error' : 'success',
         })
       }
@@ -233,7 +263,7 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
             <div>
               <h2 className="m-0 text-[15.5px] leading-[1.4] font-semibold tracking-[-0.015em]">网页抓取</h2>
               <p className="mt-1 mb-0 text-[12.5px] leading-[1.55] text-fg-3">
-                获取网页正文并转换为干净的 Markdown。
+                获取网页正文并转换为干净的 Markdown，JavaScript 页面自动由 Obscura 渲染。
               </p>
             </div>
           </div>
@@ -250,10 +280,50 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
             />
           </label>
 
+          <label className="flex min-w-0 flex-col gap-[7px]">
+            <span className={FIELD_LABEL}>
+              最大字符数
+              <span className={FIELD_HINT}>默认 12,000，范围 500–50,000</span>
+            </span>
+            <input
+              className="field-control"
+              type="number"
+              min={500}
+              max={50000}
+              step={500}
+              value={maxChars}
+              onChange={(event) => setMaxChars(event.target.value)}
+              disabled={fetching}
+            />
+          </label>
+
+          <label className="relative inline-flex w-fit cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-fg-2 select-none">
+            <input
+              type="checkbox"
+              className="check-input absolute top-1/2 left-0 size-[18px] -translate-y-1/2 cursor-pointer opacity-0"
+              checked={forceRender}
+              onChange={(event) => setForceRender(event.target.checked)}
+              disabled={fetching}
+            />
+            <span className="checkbox-box" aria-hidden="true">
+              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+                <path
+                  d="M2.5 6.2 5 8.6 9.5 3.6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+            <span>强制使用 Obscura 浏览器渲染</span>
+          </label>
+
           <div className="flex flex-col gap-2.5 border-y border-line py-4">
             {[
               '自动提取标题与正文，输出结构化 Markdown',
-              '不执行 JavaScript，适合静态网页与文档页面',
+              'JavaScript 页面自动回退到 Obscura 无头浏览器渲染',
               '失败时自动轮换代理，并记录耗时与错误类型',
             ].map((text) => (
               <div className="flex items-start gap-2.5 text-xs leading-[1.55] text-fg-2" key={text}>
@@ -262,7 +332,7 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
               </div>
             ))}
             <div className="mt-1 flex flex-wrap gap-1.5">
-              {['Markdown', '最多 12,000 字符', '代理自动轮询'].map((chip) => (
+              {['Markdown', 'Obscura 渲染', '最多 12,000 字符', '代理自动轮询'].map((chip) => (
                 <span className="inline-flex h-6 items-center rounded-md bg-white/[0.055] px-2 font-mono text-[11px] whitespace-nowrap text-fg-3" key={chip}>
                   {chip}
                 </span>

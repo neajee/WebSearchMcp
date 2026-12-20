@@ -7,7 +7,7 @@ import type {
   SearxngActionResponse,
   SearxngEnginesResponse,
   SettingsPayload,
-  TestFetchResponse,
+  BatchFetchResponse,
   TestSearchResponse,
 } from './types'
 
@@ -85,11 +85,102 @@ export const cacheApi = {
     }),
   resetSearxngEngines: () =>
     request<SearxngActionResponse>('/cache/searxng/engines', { method: 'DELETE' }),
-  testSearch: (payload: {
+  testSearch: (
+    payload: {
+      query: string[]
+      time_range?: string
+      language?: string
+    },
+    onEvent?: (event: string, data: TestSearchResponse) => void,
+  ) => streamSearch(payload, onEvent),
+  testFetch: (payload: { url: string; render?: boolean; max_chars?: number }) =>
+    request<BatchFetchResponse>('/fetch', { method: 'POST', body: payload }),
+}
+
+async function streamSearch(
+  payload: {
     query: string[]
     time_range?: string
     language?: string
-  }) => request<TestSearchResponse>('/cache/test/search', { method: 'POST', body: payload }),
-  testFetch: (payload: { url: string }) =>
-    request<TestFetchResponse>('/cache/test/fetch', { method: 'POST', body: payload }),
+  },
+  onEvent?: (event: string, data: TestSearchResponse) => void,
+): Promise<TestSearchResponse> {
+  const response = await fetch(apiPath('/search'), {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify(payload),
+  })
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!response.ok) {
+    let message = `请求失败（HTTP ${response.status}）`
+    try {
+      const payload = await response.json()
+      if (payload && typeof payload === 'object' && 'error' in payload) {
+        message = String((payload as { error: unknown }).error)
+      }
+    } catch {
+      // ignore malformed error bodies
+    }
+    throw new Error(message)
+  }
+  if (!contentType.includes('text/event-stream')) {
+    throw new Error('搜索接口必须返回 SSE')
+  }
+  if (!response.body) {
+    throw new Error('浏览器不支持流式响应')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let eventName = 'message'
+  let dataLines: string[] = []
+  let finalData: TestSearchResponse | null = null
+  const dispatch = () => {
+    if (!dataLines.length) {
+      eventName = 'message'
+      return
+    }
+    const raw = dataLines.join('\n')
+    dataLines = []
+    try {
+      const data = JSON.parse(raw) as TestSearchResponse
+      if (eventName === 'cached' || eventName === 'update') {
+        onEvent?.(eventName, data)
+      }
+      if (eventName === 'update') {
+        finalData = data
+      }
+    } catch {
+      // ignore malformed event payloads
+    }
+    eventName = 'message'
+  }
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let boundary = buffer.indexOf('\n\n')
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart())
+        }
+      }
+      dispatch()
+      boundary = buffer.indexOf('\n\n')
+    }
+  }
+  dispatch()
+  if (!finalData) {
+    throw new Error('搜索流未返回最终结果')
+  }
+  return finalData
 }

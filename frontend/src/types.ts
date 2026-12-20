@@ -129,6 +129,7 @@ export interface CacheHealthResponse {
 
 export interface CacheFilters {
   category?: string
+  categories?: string[]
   engines?: string[]
   language?: string | null
   time_range?: string | null
@@ -232,14 +233,27 @@ export interface TestSearchResponse {
   [key: string]: unknown
 }
 
-export interface TestFetchResponse {
-  url?: string
-  status?: number
-  title?: string | null
-  markdown?: string
-  proxy_port?: string | null
-  elapsed_ms?: number
-  error?: string
-  error_type?: string
-  [key: string]: unknown
+export interface FetchItemResponse {
+  url: string
+  status: 'ok' | 'error' | string
+  http_status: number | null
+  title: string | null
+  markdown: string | null
+  method: string | null
+  cache_status: string | null
+  requires_js: boolean
+  warning: string | null
+  cached_at: string | null
+  content_type: string | null
+  proxy_port: string | null
+  max_chars: number
+  truncated: boolean
+  ms: number
+  error_code: string | null
+  message: string | null
+}
+
+export interface BatchFetchResponse {
+  results: FetchItemResponse[]
+  batch_total_ms: number
 }

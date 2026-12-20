@@ -1,0 +1,15 @@
+[package]
+name = "websearch-search"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+tokio.workspace = true
+websearch-core = { path = "../core" }
+websearch-storage = { path = "../storage" }

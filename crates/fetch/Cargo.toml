@@ -1,0 +1,19 @@
+[package]
+name = "websearch-fetch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+futures.workspace = true
+html2md.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true
+websearch-core = { path = "../core" }
+wreq.workspace = true
+wreq-util.workspace = true
+websearch-storage = { path = "../storage" }

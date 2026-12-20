@@ -7,13 +7,14 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        BINARY_DOWNLOAD_PROXY: ${BINARY_DOWNLOAD_PROXY:-}
     restart: unless-stopped
     env_file:
       - ../.env
     environment:
-      SEARXNG_URL: http://127.0.0.1:8080
-      SEARCH_CACHE_DB: /data/mcp/search.duckdb
-      MCP_LEGACY_LOG_DIR: /data/logs
+      SEARCH_CACHE_DB: /data/mcp/search.sqlite3
+      RENDER_TIMEOUT_MS: ${RENDER_TIMEOUT_MS:-8000}
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:

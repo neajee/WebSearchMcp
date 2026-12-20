@@ -88,7 +88,7 @@ export function DetailDrawer({ cacheKey, onClose }: DetailDrawerProps) {
   const info: Array<[string, string]> = detail
     ? [
         ['状态', detail.pinned ? '已固定' : detail.expired ? '已过期' : '有效'],
-        ['分类', detail.filters.category || 'general'],
+        ['分类', (detail.filters.categories ?? (detail.filters.category ? [detail.filters.category] : [])).join(', ') || 'general'],
         ['引擎', (detail.filters.engines ?? []).join(', ') || '默认'],
         ['语言', detail.filters.language || '默认'],
         ['时间范围', timeRangeLabel(detail.filters.time_range) || '不限'],

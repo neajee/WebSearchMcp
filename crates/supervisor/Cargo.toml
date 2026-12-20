@@ -1,0 +1,17 @@
+[package]
+name = "websearch-supervisor"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "websearch-supervisor"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+url.workspace = true
+websearch-core = { path = "../core" }

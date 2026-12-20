@@ -1,0 +1,175 @@
+use regex::Regex;
+use std::sync::OnceLock;
+
+pub const JS_SHELL_WARNING: &str = "页面内容过短，可能依赖 JavaScript 渲染；自动浏览器渲染不可用或未返回有效内容，当前返回内容可能不完整或为空。";
+pub const JS_SHELL_NOTE: &str = "> 注意：该页面可能需要 JavaScript 渲染，自动浏览器渲染未返回有效内容，以下内容可能不完整或为空。";
+const MIN_VISIBLE_TEXT_CHARS: usize = 80;
+const MIN_MARKDOWN_CHARS: usize = 120;
+
+fn script_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?is)<script\b[^>]*>.*?</script\s*>").unwrap())
+}
+fn style_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?is)<style\b[^>]*>.*?</style\s*>").unwrap())
+}
+fn noscript_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?is)<noscript\b[^>]*>.*?</noscript\s*>").unwrap())
+}
+fn tag_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap())
+}
+fn script_marker_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?i)<script\b").unwrap())
+}
+fn spa_root_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r#"(?is)<div[^>]+id=["'](?:root|app|__next|__nuxt|main-app)["'][^>]*>\s*(?:<!--.*?-->\s*)?</div>"#).unwrap()
+    })
+}
+fn markdown_noise_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"[#>*_`\-\[\]\(\)!|:]+").unwrap())
+}
+fn url_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"https?://\S+").unwrap())
+}
+fn whitespace_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"\s+").unwrap())
+}
+fn blank_lines_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"\n{3,}").unwrap())
+}
+fn markdown_image_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"!\[[^\]]*\]\([^)]*\)").unwrap())
+}
+
+pub fn strip_scripts(html: &str) -> String {
+    let mut text = script_pattern().replace_all(html, " ").into_owned();
+    text = style_pattern().replace_all(&text, " ").into_owned();
+    text = noscript_pattern().replace_all(&text, " ").into_owned();
+    // Remove common site chrome before HTML -> Markdown conversion.
+    for tag in [
+        "nav", "header", "footer", "aside", "form", "dialog", "template", "svg", "canvas", "iframe",
+    ] {
+        let pattern = format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}\s*>");
+        if let Ok(regex) = Regex::new(&pattern) {
+            text = regex.replace_all(&text, " ").into_owned();
+        }
+    }
+    text
+}
+
+pub fn plain_markdown_length(markdown: &str) -> usize {
+    let text = url_pattern().replace_all(markdown, " ");
+    let text = markdown_noise_pattern().replace_all(&text, " ");
+    whitespace_pattern().replace_all(&text, " ").trim().len()
+}
+
+pub fn looks_like_js_shell(html: &str, markdown: &str) -> bool {
+    if html.is_empty() || !script_marker_pattern().is_match(html) {
+        return false;
+    }
+    let without_scripts = strip_scripts(html);
+    let visible = whitespace_pattern()
+        .replace_all(&tag_pattern().replace_all(&without_scripts, " "), " ")
+        .trim()
+        .len();
+    let markdown_length = plain_markdown_length(markdown);
+    if visible < MIN_VISIBLE_TEXT_CHARS && markdown_length < MIN_MARKDOWN_CHARS {
+        return true;
+    }
+    spa_root_pattern().is_match(html) && markdown_length < 250
+}
+
+pub fn to_markdown(html: &str, max_chars: usize) -> (String, bool) {
+    let cleaned = strip_scripts(html);
+    let markdown = html2md::parse_html(&cleaned);
+    let markdown = blank_lines_pattern()
+        .replace_all(markdown.trim(), "\n\n")
+        .trim()
+        .to_string();
+    let truncated = markdown.chars().count() > max_chars;
+    let output: String = markdown.chars().take(max_chars).collect();
+    (output, truncated)
+}
+
+pub fn clean_markdown(markdown: &str) -> String {
+    let text = markdown_image_pattern().replace_all(markdown, "");
+    blank_lines_pattern()
+        .replace_all(text.trim(), "\n\n")
+        .trim()
+        .to_string()
+}
+
+pub fn title_from_html(html: &str) -> String {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    let regex = PATTERN.get_or_init(|| Regex::new(r"(?is)<title\b[^>]*>(.*?)</title\s*>").unwrap());
+    let raw = regex
+        .captures(html)
+        .and_then(|captures| captures.get(1))
+        .map(|value| value.as_str().to_string())
+        .unwrap_or_default();
+    let text = tag_pattern().replace_all(&raw, "").to_string();
+    unescape_html(
+        &whitespace_pattern()
+            .replace_all(&text, " ")
+            .trim()
+            .chars()
+            .take(500)
+            .collect::<String>(),
+    )
+}
+
+fn unescape_html(value: &str) -> String {
+    value
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_spa_shell() {
+        let html =
+            "<html><body><div id=\"root\"></div><script>console.log(1)</script></body></html>";
+        assert!(looks_like_js_shell(html, ""));
+    }
+
+    #[test]
+    fn strips_site_chrome_before_markdown() {
+        let html = "<html><body><nav>Top menu</nav><header>Site</header><main><h1>Article</h1><p>Useful content.</p></main><footer>Copyright</footer><aside>Ad</aside></body></html>";
+        let stripped = strip_scripts(html);
+        assert!(!stripped.contains("Top menu"));
+        assert!(!stripped.contains("Copyright"));
+        assert!(!stripped.contains("Ad"));
+        assert!(stripped.contains("Useful content"));
+    }
+
+    #[test]
+    fn converts_and_cleans_markdown() {
+        let html = "<html><body><h1>Hello</h1><p>World</p><script>alert(1)</script></body></html>";
+        let (markdown, truncated) = to_markdown(html, 1000);
+        assert!(!truncated);
+        assert!(markdown.contains("Hello"));
+        assert!(!markdown.contains("alert"));
+        let cleaned = clean_markdown("a ![img](data:image/png;base64,abc) b");
+        assert_eq!(cleaned, "a  b");
+    }
+}

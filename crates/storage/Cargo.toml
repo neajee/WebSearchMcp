@@ -1,0 +1,17 @@
+[package]
+name = "websearch-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+hex.workspace = true
+rusqlite.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true
+websearch-core = { path = "../core" }

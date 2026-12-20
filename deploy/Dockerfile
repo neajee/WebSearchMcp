@@ -1,35 +1,72 @@
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS mcp
-WORKDIR /build
-ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-COPY pyproject.toml ./pyproject.toml
-RUN --mount=type=cache,target=/root/.cache/pip \
-    PIP_NO_CACHE_DIR=0 pip install --index-url "$PIP_INDEX_URL" \
-    "mcp>=2,<3" "httpx>=0.28,<1" "curl-cffi>=0.17,<1" \
-    "html2text>=2024.2.26,<2026" "duckdb>=1.4,<2"
-COPY src ./src
-RUN --mount=type=cache,target=/root/.cache/pip \
-    PIP_NO_CACHE_DIR=0 pip install --no-deps .
-FROM valkey/valkey:9-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a AS valkey
-FROM searxng/searxng:latest@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+FROM rust:1-slim-bookworm@sha256:5419b3197ea2d9fb5bb9ca5c1fcf7d66b8617a0867d71cd4afde89b228aefff0 AS builder
 
-COPY --from=mcp /usr/local/bin/python3.12 /usr/local/bin/python3.12
-COPY --from=mcp /usr/local/lib/ /usr/local/lib/
-COPY --from=valkey /usr/local/bin/valkey-server /opt/valkey/valkey-server
-COPY --from=valkey /lib/ld-musl-x86_64.so.1 /opt/valkey/ld-musl.so.1
-COPY --from=valkey /usr/lib/libssl.so.3 /opt/valkey/lib/libssl.so.3
-COPY --from=valkey /usr/lib/libcrypto.so.3 /opt/valkey/lib/libcrypto.so.3
-COPY --from=valkey /usr/lib/libgcc_s.so.1 /opt/valkey/lib/libgcc_s.so.1
-COPY deploy/settings.yml /opt/searxng-settings.yml
-COPY deploy/start.py /opt/start.py
+WORKDIR /build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake perl pkg-config libclang-dev clang \
+    && rm -rf /var/lib/apt/lists/*
+ENV CC=clang CXX=clang++ \
+    BINDGEN_EXTRA_CLANG_ARGS="-I/usr/lib/gcc/x86_64-linux-gnu/12/include -I/usr/include/x86_64-linux-gnu -I/usr/include"
+ARG TARGETARCH=amd64
+ARG OBSCURA_VERSION=0.2.9
+ARG RUSTXNG_VERSION=0.70.1
+ARG BINARY_DOWNLOAD_PROXY=
+ARG OBSCURA_BASE_URL=
+ARG RUSTXNG_BASE_URL=
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --workspace --locked \
+    && mkdir -p /dist /opt/obscura /opt/rustxng \
+    && cp /build/target/release/websearch-mcp /build/target/release/websearch-supervisor \
+          /build/target/release/websearch-fetch-binary /dist/ \
+    && /dist/websearch-fetch-binary \
+        --tool obscura --version "$OBSCURA_VERSION" --arch "$TARGETARCH" \
+        --proxy "$BINARY_DOWNLOAD_PROXY" --base-url "$OBSCURA_BASE_URL" \
+        --output /opt/obscura/obscura \
+    && /dist/websearch-fetch-binary \
+        --tool rustxng --version "$RUSTXNG_VERSION" --arch "$TARGETARCH" \
+        --proxy "$BINARY_DOWNLOAD_PROXY" --base-url "$RUSTXNG_BASE_URL" \
+        --output /opt/rustxng/rustxng
+
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
+
+RUN mkdir -p /opt/websearch /opt/rustxng /opt/obscura /data/mcp /data/logs /etc/ssl/certs /home/websearch \
+    && groupadd -g 977 websearch \
+    && useradd -u 977 -g 977 -M -d /home/websearch -s /usr/sbin/nologin websearch \
+    && chown -R 977:977 /data /home/websearch
+
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder /dist/websearch-mcp /opt/websearch/websearch-mcp
+COPY --from=builder /dist/websearch-supervisor /opt/websearch/websearch-supervisor
+COPY --from=builder /opt/obscura/obscura /opt/obscura/obscura
+COPY --from=builder /opt/rustxng/rustxng /opt/rustxng/rustxng
+COPY deploy/settings.yml /opt/rustxng-settings.yml
 COPY frontend/dist/index.html /opt/websearch/index.html
-RUN sed -i 's@valkey://searxng-valkey:6379/0@valkey://127.0.0.1:6379/0@' /opt/searxng-settings.yml \
-    && mkdir -p /data/valkey /data/mcp /data/logs /opt/websearch
-ENV LD_LIBRARY_PATH=/usr/local/lib SEARXNG_URL=http://127.0.0.1:8080 GRANIAN_HOST=127.0.0.1 \
-    SEARCH_CACHE_DB=/data/mcp/search.duckdb MCP_LEGACY_LOG_DIR=/data/logs \
+
+ENV SEARCH_CACHE_DB=/data/mcp/search.sqlite3 \
     MCP_CONSOLE_HTML=/opt/websearch/index.html \
+    PORT=8000 \
+    HOME=/home/websearch \
+    RUSTXNG_BIN=/opt/rustxng/rustxng \
+    OBSCURA_BIN=/opt/obscura/obscura \
+    RUSTXNG_BASE_CONFIG=/opt/rustxng-settings.yml \
+    RUSTXNG_GENERATED_CONFIG=/data/mcp/rustxng-settings.yml \
+    SEARXNG_ENGINE_OVERRIDES=/data/mcp/searxng-engine-overrides.json \
+    SEARXNG_RESTART_REQUEST=/data/mcp/searxng-restart.request \
+    SEARXNG_ENGINE_STATUS=/data/mcp/searxng-engine-status.json \
+    SEARXNG_ENGINE_SNAPSHOT=/data/mcp/searxng-engine-snapshot.json \
+    RENDER_ENABLED=1 \
+    RENDER_CONCURRENCY=2 \
+    RENDER_TIMEOUT_MS=8000 \
     NO_PROXY=localhost,127.0.0.1,host.docker.internal \
     no_proxy=localhost,127.0.0.1,host.docker.internal
+
+WORKDIR /data/mcp
+USER 977:977
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)" || exit 1
-ENTRYPOINT ["/usr/local/bin/python3.12", "/opt/start.py"]
+    CMD ["/opt/websearch/websearch-mcp", "--healthcheck"]
+ENTRYPOINT ["/opt/websearch/websearch-supervisor"]

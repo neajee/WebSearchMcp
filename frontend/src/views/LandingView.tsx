@@ -55,7 +55,7 @@ const STEPS = [
   },
   {
     title: '让 AI 开始联网',
-    desc: '直接提问，模型会按需调用 web_search 与 fetch_page。',
+    desc: '直接提问，模型会按需调用 web_search、fetch_page 与 browser。',
   },
 ]
 
@@ -77,7 +77,7 @@ const AUDIENCES = [
 const DEPLOYMENT = [
   {
     title: '一体化镜像',
-    desc: '一条 Docker 命令启动 MCP、SearXNG 与 Valkey，无需额外托管缓存。',
+    desc: '一条 Docker 命令启动 MCP、RustXNG 与 Obscura，内置 SQLite 存储。',
   },
   {
     title: '数据本地化',
@@ -98,12 +98,12 @@ const FAQS = [
   {
     question: '怎么接入我的模型？',
     answer:
-      '部署完成后，把 MCP 地址填入任何支持 Streamable HTTP 的 MCP 客户端即可。当前提供 web_search 与 fetch_page 两个工具，不需要额外安装插件。',
+      '部署完成后，把 MCP 地址填入任何支持 Streamable HTTP 的 MCP 客户端即可。当前提供 web_search、fetch_page 与 browser 三个工具，不需要额外安装插件。',
   },
   {
     question: '上游搜索挂了会怎样？',
     answer:
-      '当所有搜索引擎都失败或 SearXNG 不可用时，服务会在宽限期内返回最近一次的缓存结果，并标注“可能已过时”，同时单独记录过期兜底次数，不会假装成正常命中。',
+      '当所有搜索引擎都失败或 RustXNG 不可用时，服务会在宽限期内返回最近一次的缓存结果，并标注“可能已过时”，同时单独记录过期兜底次数，不会假装成正常命中。',
   },
   {
     question: '搜索结果可以引用来源吗？',
@@ -118,7 +118,7 @@ const FAQS = [
   {
     question: '会执行网页 JavaScript 吗？',
     answer:
-      '默认不执行 JavaScript，只抓取服务端返回的 HTML 并转为 Markdown。检测到空壳 SPA 页面时，会明确提示该页面可能需要 JavaScript 渲染，而不是返回空白正文。',
+      '会。静态页面先由 curl_cffi 快速抓取；检测到空壳 SPA 页面时自动切换到内置的 Obscura 无头浏览器（V8 + stealth）渲染后再转为 Markdown，也可以传入 render=true 强制渲染。',
   },
 ]
 
@@ -214,8 +214,8 @@ export function LandingView({
   const savedRequests = data?.saved_requests ?? 0
   const savingsLine =
     savedRequests > 0
-      ? `重复与相似查询直接复用缓存，目前已节省 ${count(savedRequests)} 次上游请求。`
-      : '重复与相似查询直接走缓存，不必每次都调用上游。'
+      ? `重复命中已节省 ${count(savedRequests)} 次上游请求。`
+      : '重复查询直接复用缓存。'
 
   const copy = async (kind: 'config' | 'deploy', text: string) => {
     try {
@@ -255,38 +255,28 @@ export function LandingView({
         </h1>
 
         <p className="mx-auto mt-7 mb-0 max-w-[700px] text-pretty text-[15px] leading-[1.85] text-fg-2 sm:text-[17px]">
-          一个 MCP 接口，接入多引擎实时搜索与网页抓取。结果自动去重、排序，并转成干净的 Markdown；重复查询直接复用缓存，毫秒级返回。
+          一个 MCP 接口，接入多引擎实时搜索与网页抓取。自动去重、排序并转成干净的 Markdown，重复查询毫秒级返回。
         </p>
 
         <CtaRow onEnterAdmin={enterAdmin} onConnect={connect} />
 
-        <p className="mt-6 text-xs leading-[1.9] text-fg-3">
-          <span className="inline-block">兼容 Claude、ChatGPT、Cursor 等支持 MCP 的客户端</span>
-          <span className="inline-block"> · 5 分钟接入</span>
-          <span className="inline-block"> · 数据留在自己的机器</span>
-        </p>
-
-        <div className="relative z-10 mt-12 w-full max-w-[1000px] border-t border-white/10 pt-6 text-left max-sm:mt-10">
-          <div className="grid grid-cols-1 gap-7 sm:grid-cols-3">
+        <div className="relative z-10 mt-10 w-full max-w-[1000px] border-t border-white/10 pt-5 text-left">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
             <div>
-              <div className="text-[15px] leading-normal font-semibold text-fg">更快</div>
-              <p className="mt-1.5 mb-0 text-xs leading-[1.75] text-fg-3">
-                命中缓存直接返回，不用每次都等待上游搜索。
-              </p>
+              <div className="text-[14px] leading-normal font-semibold text-fg">更快</div>
+              <p className="mt-1 mb-0 text-xs leading-[1.7] text-fg-3">命中缓存，毫秒级返回。</p>
             </div>
             <div>
-              <div className="text-[15px] leading-normal font-semibold text-fg">更省</div>
-              <p className="mt-1.5 mb-0 text-xs leading-[1.75] text-fg-3">{savingsLine}</p>
+              <div className="text-[14px] leading-normal font-semibold text-fg">更省</div>
+              <p className="mt-1 mb-0 text-xs leading-[1.7] text-fg-3">{savingsLine}</p>
             </div>
             <div>
-              <div className="text-[15px] leading-normal font-semibold text-fg">更稳</div>
-              <p className="mt-1.5 mb-0 text-xs leading-[1.75] text-fg-3">
-                引擎或网络故障时，自动返回最近一次结果并标注时效。
-              </p>
+              <div className="text-[14px] leading-normal font-semibold text-fg">更稳</div>
+              <p className="mt-1 mb-0 text-xs leading-[1.7] text-fg-3">上游故障时自动返回最近结果。</p>
             </div>
           </div>
-          <div className="mt-7 text-center font-mono text-[10px] tracking-[0.16em] text-fg-4">
-            自托管 · MCP /mcp · 数据留在本地
+          <div className="mt-6 text-center font-mono text-[10px] tracking-[0.14em] text-fg-4">
+            Rust 开发 · 自托管 · 数据留在本地
           </div>
         </div>
       </section>
@@ -462,11 +452,17 @@ export function LandingView({
                   <span className="text-fg-2">"https://example.com/guide"</span>
                   <span className="text-fg-4">)</span>
                 </div>
+                <div className="break-words">
+                  <span className="text-accent">browser</span>
+                  <span className="text-fg-4">(</span>
+                  <span className="text-fg-2">action="markdown"</span>
+                  <span className="text-fg-4">)</span>
+                </div>
               </div>
               <div className="mt-5 space-y-1 border-t border-white/10 pt-4 font-sans text-[11.5px] text-fg-3">
                 <div>→ 返回干净 Markdown，并缓存抓取结果</div>
                 <div>→ 上游不可用时返回过期兜底，标明时效</div>
-                <div>→ 纯 JavaScript 页面明确提示需要渲染</div>
+                <div>→ 纯 JavaScript 页面由 Obscura 自动渲染</div>
               </div>
             </div>
           </div>
@@ -479,9 +475,9 @@ export function LandingView({
               <span className={ACCENT}>而不是读 HTML。</span>
             </h2>
             <p className={LEAD}>
-              自动抓取网页并转成干净的 Markdown，减少标签噪音与 token 消耗，并缓存结果。遇到需要 JavaScript 渲染的页面，会明确告诉模型，而不是返回一片空白。
+              自动抓取网页并转成干净的 Markdown，减少标签噪音与 token 消耗，并缓存结果。遇到需要 JavaScript 渲染的页面，自动切换 Obscura 无头浏览器渲染，而不是返回一片空白。
             </p>
-            <TagRow items={['代理轮换', 'Markdown', '抓取缓存', 'JS 空壳检测']} />
+            <TagRow items={['代理轮换', 'Markdown', '抓取缓存', 'Obscura 渲染']} />
           </div>
         </div>
       </section>
@@ -684,7 +680,7 @@ export function LandingView({
         </div>
         <div className="mx-auto mt-10 flex max-w-[1120px] flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-5 text-[11px] leading-normal text-fg-4">
           <span>© 2026 WebSearch</span>
-          <span className="font-mono text-[10px] tracking-[0.12em]">MCP /mcp · 数据留在本地</span>
+          <span className="font-mono text-[10px] tracking-[0.12em]">Rust 开发 · MCP /mcp · 数据留在本地</span>
         </div>
       </footer>
     </div>

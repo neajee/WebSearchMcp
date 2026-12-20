@@ -1,0 +1,1499 @@
+[
+  {
+    "name": "duckduckgo",
+    "shortcut": "ddg",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bing",
+    "shortcut": "bi",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "brave",
+    "shortcut": "brave",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mojeek",
+    "shortcut": "mjk",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mwmbl",
+    "shortcut": "mwm",
+    "categories": [
+      "general"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikipedia",
+    "shortcut": "wp",
+    "categories": [
+      "general"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikipedia entities",
+    "shortcut": "wpe",
+    "categories": [
+      "general"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikipedia any words",
+    "shortcut": "wpa",
+    "categories": [
+      "general"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikidata",
+    "shortcut": "wd",
+    "categories": [
+      "general"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "hackernews",
+    "shortcut": "hn",
+    "categories": [
+      "it",
+      "news"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "github",
+    "shortcut": "gh",
+    "categories": [
+      "it",
+      "repositories"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "stack overflow",
+    "shortcut": "so",
+    "categories": [
+      "it",
+      "q&a"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "crates.io",
+    "shortcut": "crates",
+    "categories": [
+      "it",
+      "packages",
+      "cargo"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "npm",
+    "shortcut": "npm",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "pypi",
+    "shortcut": "pypi",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "docker hub",
+    "shortcut": "dh",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "arxiv",
+    "shortcut": "arx",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "crossref",
+    "shortcut": "cr",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "cinii",
+    "shortcut": "ci",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "semantic scholar",
+    "shortcut": "se",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "openstreetmap",
+    "shortcut": "osm",
+    "categories": [
+      "map"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "photon",
+    "shortcut": "ph",
+    "categories": [
+      "map"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "dailymotion",
+    "shortcut": "dm",
+    "categories": [
+      "videos"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "deezer",
+    "shortcut": "dz",
+    "categories": [
+      "music"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "openverse",
+    "shortcut": "ov",
+    "categories": [
+      "images"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikicommons",
+    "shortcut": "wcm",
+    "categories": [
+      "images"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "bing news",
+    "shortcut": "bnews",
+    "categories": [
+      "news"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "nixos wiki",
+    "shortcut": "nixw",
+    "categories": [
+      "it",
+      "software wikis"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bitbucket",
+    "shortcut": "bb",
+    "categories": [
+      "it",
+      "repos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "etymonline",
+    "shortcut": "et",
+    "categories": [
+      "dictionaries"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "free software directory",
+    "shortcut": "fsd",
+    "categories": [
+      "it",
+      "software wikis"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "fynd",
+    "shortcut": "fynd",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "gentoo",
+    "shortcut": "ge",
+    "categories": [
+      "it",
+      "software wikis"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "hoogle",
+    "shortcut": "ho",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mdn",
+    "shortcut": "mdn",
+    "categories": [
+      "general",
+      "it"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "packagist",
+    "shortcut": "pack",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "pub.dev",
+    "shortcut": "pd",
+    "categories": [
+      "packages",
+      "it"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "wiby",
+    "shortcut": "wib",
+    "categories": [
+      "general",
+      "blogs"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikibooks",
+    "shortcut": "wb",
+    "categories": [
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikinews",
+    "shortcut": "wn",
+    "categories": [
+      "news",
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikiquote",
+    "shortcut": "wq",
+    "categories": [
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikisource",
+    "shortcut": "ws",
+    "categories": [
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikispecies",
+    "shortcut": "wsp",
+    "categories": [
+      "science",
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wiktionary",
+    "shortcut": "wt",
+    "categories": [
+      "dictionaries",
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikiversity",
+    "shortcut": "wv",
+    "categories": [
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "wikivoyage",
+    "shortcut": "wy",
+    "categories": [
+      "wikimedia"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "rubygems",
+    "shortcut": "rbg",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "woxikon.de synonyme",
+    "shortcut": "woxi",
+    "categories": [
+      "dictionaries"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "minecraft wiki",
+    "shortcut": "mcw",
+    "categories": [
+      "software wikis"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "apple_app_store",
+    "shortcut": "",
+    "categories": [
+      "it",
+      "apps"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "openclipart",
+    "shortcut": "oca",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "lemmy",
+    "shortcut": "",
+    "categories": [
+      "social media"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mastodon",
+    "shortcut": "",
+    "categories": [
+      "social media"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "pixabay",
+    "shortcut": "pix",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "apkmirror",
+    "shortcut": "apk",
+    "categories": [
+      "it",
+      "apps"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "genius",
+    "shortcut": "gen",
+    "categories": [
+      "music",
+      "lyrics"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "imdb",
+    "shortcut": "imdb",
+    "categories": [
+      "movies"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mixcloud",
+    "shortcut": "mc",
+    "categories": [
+      "music"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "soundcloud",
+    "shortcut": "sc",
+    "categories": [
+      "music"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "wallhaven",
+    "shortcut": "",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "500px",
+    "shortcut": "500px",
+    "categories": [
+      "stock images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "9gag",
+    "shortcut": "9g",
+    "categories": [
+      "social media"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "findfiles",
+    "shortcut": "ff",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "naver",
+    "shortcut": "nv",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "peertube",
+    "shortcut": "ptb",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "pexels",
+    "shortcut": "px",
+    "categories": [
+      "stock images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "qwant",
+    "shortcut": "qw",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "sepiasearch",
+    "shortcut": "sep",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "tootfinder",
+    "shortcut": "toot",
+    "categories": [
+      "social media"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "unsplash",
+    "shortcut": "us",
+    "categories": [
+      "stock images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "deviantart",
+    "shortcut": "",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "flickr",
+    "shortcut": "fl",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "giphy",
+    "shortcut": "gif",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "imgur",
+    "shortcut": "img",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "alpinelinux",
+    "shortcut": "",
+    "categories": [
+      "packages",
+      "it"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "annas_archive",
+    "shortcut": "aab",
+    "categories": [
+      "files",
+      "books"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "discourse",
+    "shortcut": "",
+    "categories": [
+      "general",
+      "social media"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "duckduckgo_extra",
+    "shortcut": "",
+    "categories": [
+      "images",
+      "videos",
+      "news"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "r1337x",
+    "shortcut": "",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "artic",
+    "shortcut": "arc",
+    "categories": [
+      "images"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "bing_images",
+    "shortcut": "bii",
+    "categories": [
+      "images",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bing_videos",
+    "shortcut": "biv",
+    "categories": [
+      "videos",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bitchute",
+    "shortcut": "bit",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bpb",
+    "shortcut": "bpb",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "braveapi",
+    "shortcut": "braveapi",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "cachy_os",
+    "shortcut": "cachy_os",
+    "categories": [
+      "packages",
+      "it"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "ccc_media",
+    "shortcut": "ccc_media",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "cloudflareai",
+    "shortcut": "cfai",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "core",
+    "shortcut": "core",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "r360search_videos",
+    "shortcut": "360search_videos",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "iqiyi",
+    "shortcut": "iq",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "niconico",
+    "shortcut": "nico",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "odysee",
+    "shortcut": "od",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "rumble",
+    "shortcut": "ru",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "vimeo",
+    "shortcut": "vm",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "github_code",
+    "shortcut": "ghc",
+    "categories": [
+      "code"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "gitlab",
+    "shortcut": "gl",
+    "categories": [
+      "it",
+      "repos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "marginalia",
+    "shortcut": "mar",
+    "categories": [
+      "general",
+      "blogs"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "seznam",
+    "shortcut": "szn",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "yahoo",
+    "shortcut": "yh",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "yahoo japan",
+    "shortcut": "yjp",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "yandex",
+    "shortcut": "yd",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "ebay",
+    "shortcut": "eb",
+    "categories": [
+      "shopping"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "europepmc",
+    "shortcut": "epmc",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "geizhals",
+    "shortcut": "geiz",
+    "categories": [
+      "shopping"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "gitea",
+    "shortcut": "gitea",
+    "categories": [
+      "it",
+      "repos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "hex",
+    "shortcut": "hex",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "openalex",
+    "shortcut": "oa",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "pkg_go_dev",
+    "shortcut": "pgo",
+    "categories": [
+      "packages",
+      "it"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "sogou_images",
+    "shortcut": "sogoui",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "sogou_videos",
+    "shortcut": "sogouv",
+    "categories": [
+      "videos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "sourcehut",
+    "shortcut": "srht",
+    "categories": [
+      "it",
+      "repos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "springer",
+    "shortcut": "springer",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "steam",
+    "shortcut": "stm",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "swisscows",
+    "shortcut": "sw",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "www1x",
+    "shortcut": "1x",
+    "categories": [
+      "stock images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "duden",
+    "shortcut": "du",
+    "categories": [
+      "dictionaries"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "fdroid",
+    "shortcut": "fd",
+    "categories": [
+      "it",
+      "apps"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "flaticon",
+    "shortcut": "fli",
+    "categories": [
+      "images",
+      "icons"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "iconify",
+    "shortcut": "ico",
+    "categories": [
+      "images",
+      "icons"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "jisho",
+    "shortcut": "js",
+    "categories": [
+      "dictionaries"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "pinterest",
+    "shortcut": "pin",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "pixiv",
+    "shortcut": "pv",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "pubmed",
+    "shortcut": "pub",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "qiita",
+    "shortcut": "qi",
+    "categories": [
+      "it"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "quark",
+    "shortcut": "qk",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "repology",
+    "shortcut": "rep",
+    "categories": [
+      "packages",
+      "it"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "shopify_stock",
+    "shortcut": "shs",
+    "categories": [
+      "stock images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "wordnik",
+    "shortcut": "wnik",
+    "categories": [
+      "dictionaries",
+      "define"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "emojipedia",
+    "shortcut": "",
+    "categories": [],
+    "disabled": true
+  },
+  {
+    "name": "wolframalpha_api",
+    "shortcut": "waa",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "currency_convert",
+    "shortcut": "cc",
+    "categories": [
+      "currency",
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "dictzone",
+    "shortcut": "",
+    "categories": [
+      "general",
+      "translate"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "kickass",
+    "shortcut": "kc",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "nyaa",
+    "shortcut": "nt",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "open_meteo",
+    "shortcut": "om",
+    "categories": [
+      "weather"
+    ],
+    "disabled": false
+  },
+  {
+    "name": "piratebay",
+    "shortcut": "tpb",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "solidtorrents",
+    "shortcut": "solid",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "tokyotoshokan",
+    "shortcut": "tt",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "wolframalpha_noapi",
+    "shortcut": "wa",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "flickr api",
+    "shortcut": "fla",
+    "categories": [
+      "images"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "jina",
+    "shortcut": "ji",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "lib_rs",
+    "shortcut": "lrs",
+    "categories": [
+      "it",
+      "packages"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "torznab",
+    "shortcut": "",
+    "categories": [
+      "files"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "apple_maps",
+    "shortcut": "apm",
+    "categories": [
+      "map"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "duckduckgo_definitions",
+    "shortcut": "ddd",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "grokipedia",
+    "shortcut": "gp",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "microsoft_learn",
+    "shortcut": "msl",
+    "categories": [
+      "it"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "rottentomatoes",
+    "shortcut": "rt",
+    "categories": [
+      "movies"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "keenable",
+    "shortcut": "keen",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "libretranslate",
+    "shortcut": "lt",
+    "categories": [
+      "general",
+      "translate"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "astrophysics_data_system",
+    "shortcut": "ads",
+    "categories": [
+      "science",
+      "scientific publications"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "chatnoir",
+    "shortcut": "cha",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "deepl",
+    "shortcut": "dpl",
+    "categories": [
+      "general",
+      "translate"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "spotify",
+    "shortcut": "stf",
+    "categories": [
+      "music"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "exaapi",
+    "shortcut": "exa",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "deepseek",
+    "shortcut": "ds",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "freesound",
+    "shortcut": "fnd",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "kagi",
+    "shortcut": "kg",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "ollama",
+    "shortcut": "ollama",
+    "categories": [
+      "it",
+      "repos"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "translated",
+    "shortcut": "tl",
+    "categories": [
+      "general",
+      "translate"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "yacy",
+    "shortcut": "ya",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "azure",
+    "shortcut": "az",
+    "categories": [
+      "it",
+      "cloud"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "meilisearch",
+    "shortcut": "mes",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "solr",
+    "shortcut": "slr",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "elasticsearch",
+    "shortcut": "els",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "yandex_api",
+    "shortcut": "yandex",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mariadb_server",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mongodb",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "mysql_server",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "opensemantic",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "postgresql",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "recoll",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "sqlite",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "valkey_server",
+    "shortcut": "",
+    "categories": [
+      "general"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bing UK",
+    "shortcut": "buk",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bing Germany",
+    "shortcut": "bde",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  },
+  {
+    "name": "bing Japan",
+    "shortcut": "bjp",
+    "categories": [
+      "general",
+      "web"
+    ],
+    "disabled": true
+  }
+]

@@ -1,0 +1,26 @@
+[package]
+name = "websearch-server"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "websearch-mcp"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+http.workspace = true
+libc = "0.2"
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+url.workspace = true
+websearch-core = { path = "../core" }
+websearch-fetch = { path = "../fetch" }
+websearch-search = { path = "../search" }
+websearch-storage = { path = "../storage" }

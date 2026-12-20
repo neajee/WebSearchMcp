@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FileText, RefreshCw, RotateCcw, Search, SearchX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileText, RefreshCw, RotateCcw, Search, SearchX } from 'lucide-react'
 import { cacheApi } from '../api'
 import { PageHeader } from '../components/PageHeader'
 import { EmptyState, ErrorState, SkeletonRows } from '../components/EmptyState'
@@ -28,6 +28,8 @@ function levelTone(level: string): keyof typeof LEVEL_STYLE {
   return 'muted'
 }
 
+const PAGE_SIZES = [50, 100, 200]
+const COMPACT_SELECT = 'select field-control h-[34px] w-auto rounded-[9px] pr-7 pl-2.5 text-xs'
 const cellBase = 'table-cell px-3.5 py-3.5 align-middle leading-[1.55] text-fg-2 first:pl-[18px] last:pr-[18px]'
 
 export function LogsView() {
@@ -38,6 +40,8 @@ export function LogsView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [reloadTick, setReloadTick] = useState(0)
+  const [page, setPage] = useState(0)
+  const [limit, setLimit] = useState(50)
   const [engineHealth, setEngineHealth] = useState<CacheHealthResponse['engines'] | null>(null)
   const [healthLoading, setHealthLoading] = useState(true)
   const [healthError, setHealthError] = useState('')
@@ -66,11 +70,22 @@ export function LogsView() {
     let active = true
     setLoading(true)
     setError('')
-    const params = new URLSearchParams({ q: applied.q, level: applied.level, limit: '200' })
+    const params = new URLSearchParams({
+      q: applied.q,
+      level: applied.level,
+      limit: String(limit),
+      offset: String(page * limit),
+    })
     cacheApi
       .logs(params)
       .then((response) => {
-        if (active) setData(response)
+        if (!active) return
+        const maxPage = Math.max(0, Math.ceil(response.total_loaded / limit) - 1)
+        if (page > maxPage) {
+          setPage(maxPage)
+          return
+        }
+        setData(response)
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : '读取服务日志失败')
@@ -81,7 +96,7 @@ export function LogsView() {
     return () => {
       active = false
     }
-  }, [applied, reloadTick])
+  }, [applied, page, limit, reloadTick])
 
   const hasFilters = Boolean(applied.q) || Boolean(applied.level)
   const resetDisabled = !hasFilters && !queryInput && !levelInput
@@ -90,7 +105,18 @@ export function LogsView() {
     setQueryInput('')
     setLevelInput('')
     setApplied({ q: '', level: '' })
+    setPage(0)
   }
+
+  const changeLimit = (nextLimit: number) => {
+    setLimit(nextLimit)
+    setPage(0)
+  }
+
+  const total = data?.total_loaded ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / limit))
+  const startIndex = total ? page * limit + 1 : 0
+  const endIndex = Math.min((page + 1) * limit, total)
 
   return (
     <div className="animate-view-in">
@@ -120,6 +146,7 @@ export function LogsView() {
         onSubmit={(event) => {
           event.preventDefault()
           setApplied({ q: queryInput.trim(), level: levelInput })
+          setPage(0)
         }}
       >
         <div className="flex flex-wrap items-center gap-2.5">
@@ -270,6 +297,54 @@ export function LogsView() {
             </table>
           </div>
         )}
+        {data ? (
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3.5 text-xs text-fg-3 max-md:flex-col max-md:items-stretch max-md:gap-2.5 max-md:py-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono tabular-nums">
+                {total ? `${startIndex}–${endIndex}` : '0'} / {count(total)}
+              </span>
+              <span className="text-fg-4" aria-hidden="true">·</span>
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                每页
+                <select
+                  className={COMPACT_SELECT}
+                  value={limit}
+                  onChange={(event) => changeLimit(Number(event.target.value))}
+                  aria-label="每页条数"
+                >
+                  {PAGE_SIZES.map((size) => (
+                    <option value={size} key={size}>
+                      {size} 条
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 max-md:justify-between">
+              <button
+                type="button"
+                className="btn btn-secondary h-8 gap-1.5 rounded-lg px-2.5 text-xs max-md:flex-1"
+                onClick={() => setPage((value) => Math.max(0, value - 1))}
+                disabled={page <= 0 || loading}
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+                上一页
+              </button>
+              <span className="min-w-[74px] text-center text-xs whitespace-nowrap text-fg-3 max-md:flex-none">
+                第 <b className="font-mono font-medium text-fg-2">{page + 1}</b> / {totalPages} 页
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary h-8 gap-1.5 rounded-lg px-2.5 text-xs max-md:flex-1"
+                onClick={() => setPage((value) => value + 1)}
+                disabled={(page + 1) * limit >= total || loading}
+              >
+                下一页
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </footer>
+        ) : null}
       </section>
     </div>
   )

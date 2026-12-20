@@ -1,0 +1,15 @@
+[package]
+name = "websearch-fetch-binary"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "websearch-fetch-binary"
+path = "src/main.rs"
+
+[dependencies]
+futures.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+tokio.workspace = true

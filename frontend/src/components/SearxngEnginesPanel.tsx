@@ -91,7 +91,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
           setDraft({})
           setPollStopped(false)
           if (startedApplyRef.current) {
-            onToast('SearXNG 引擎配置已生效', 'success')
+            onToast('RustXNG 引擎配置已生效', 'success')
             startedApplyRef.current = false
           }
           return
@@ -207,7 +207,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
             }
           : current,
       )
-      onToast(`已提交 ${changes.length} 项引擎变更，SearXNG 正在重启`, 'info')
+      onToast(`已提交 ${changes.length} 项引擎变更，RustXNG 正在重启`, 'info')
     } catch (err) {
       startedApplyRef.current = false
       const message = messageOf(err)
@@ -236,7 +236,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
             }
           : current,
       )
-      onToast('已恢复默认配置，SearXNG 正在重启', 'info')
+      onToast('已恢复默认配置，RustXNG 正在重启', 'info')
     } catch (err) {
       startedApplyRef.current = false
       throw err
@@ -251,7 +251,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
     : applyStatus === 'pending'
       ? '等待应用…'
       : applyStatus === 'restarting'
-        ? 'SearXNG 重启中…'
+        ? 'RustXNG 重启中…'
         : applyStatus === 'error'
           ? '应用失败'
           : '配置已应用'
@@ -269,19 +269,19 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
 
   const canRefresh = !loading && !refreshing && !applying && !saving && changedCount === 0
   const refreshTitle =
-    changedCount > 0 ? '请先保存或撤销更改' : applying ? 'SearXNG 正在应用配置' : '刷新引擎列表'
+    changedCount > 0 ? '请先保存或撤销更改' : applying ? 'RustXNG 正在应用配置' : '刷新引擎列表'
 
   return (
     <>
       <section className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <span className="eyebrow">SEARXNG ENGINES</span>
+            <span className="eyebrow">RUSTXNG ENGINES</span>
             <h2 className="mt-1 mb-0 text-[15.5px] leading-[1.4] font-semibold tracking-[-0.015em]">
               搜索引擎
             </h2>
             <p className="mt-1 mb-0 max-w-[680px] text-[12.5px] leading-[1.55] text-fg-3">
-              选择参与搜索的引擎。保存后变更会持久化到数据目录并仅重启 SearXNG，MCP 与 Valkey 保持运行。
+              选择参与搜索的引擎。保存后变更会持久化到数据目录并仅重启 RustXNG，MCP 保持运行。
             </p>
           </div>
 
@@ -355,7 +355,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
               >
                 <Loader2 size={15} className="mt-0.5 shrink-0 animate-spin text-fg-3" aria-hidden="true" />
                 <span>
-                  正在重启 SearXNG 以应用引擎配置，MCP 与 Valkey 保持运行。
+                  正在重启 RustXNG 以应用引擎配置，MCP 保持运行。
                   {data.stale ? ' 当前显示最近一次保存的引擎列表，完成后会自动刷新。' : ''}
                 </span>
               </div>
@@ -368,7 +368,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
               >
                 <span className="inline-flex items-start gap-2.5">
                   <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  暂时无法获取应用状态，SearXNG 可能仍在重启。请稍后刷新引擎列表。
+                  暂时无法获取应用状态，RustXNG 可能仍在重启。请稍后刷新引擎列表。
                 </span>
                 <button
                   type="button"
@@ -388,7 +388,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
               >
                 <span className="inline-flex items-start gap-2.5">
                   <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  应用配置失败：{data.apply.error || 'SearXNG 未在预期时间内加载新配置。'}
+                  应用配置失败：{data.apply.error || 'RustXNG 未在预期时间内加载新配置。'}
                 </span>
                 <button
                   type="button"
@@ -405,7 +405,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
               <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] bg-white/4 px-3.5 py-2.5 text-xs leading-normal text-fg-2">
                 <span className="inline-flex items-start gap-2.5">
                   <Info size={15} className="mt-0.5 shrink-0 text-fg-3" aria-hidden="true" />
-                  SearXNG 当前不可用，显示最近一次保存的引擎列表。
+                  RustXNG 当前不可用，显示最近一次保存的引擎列表。
                 </span>
                 <button
                   type="button"
@@ -644,7 +644,7 @@ export function SearxngEnginesPanel({ onToast }: SearxngEnginesPanelProps) {
       <ConfirmDialog
         open={confirmReset}
         title="恢复默认引擎配置"
-        description="将清除全部引擎覆盖设置，并恢复 SearXNG 默认的启用状态。变更会持久化到数据目录，然后仅重启 SearXNG，MCP 与 Valkey 保持运行。"
+        description="将清除全部引擎覆盖设置，并恢复 RustXNG 默认的启用状态。变更会持久化到数据目录，然后仅重启 RustXNG，MCP 保持运行。"
         confirmLabel="恢复默认"
         onConfirm={handleReset}
         onClose={() => setConfirmReset(false)}

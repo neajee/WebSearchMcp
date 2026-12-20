@@ -54,7 +54,7 @@ const TTL_FIELDS: Array<{
 ]
 
 const TABS: Array<{ id: SettingsTab; label: string; hint: string; icon: typeof Globe2 }> = [
-  { id: 'engines', label: '搜索引擎', hint: 'SearXNG 启用与覆盖', icon: Globe2 },
+  { id: 'engines', label: '搜索引擎', hint: 'RustXNG 启用与覆盖', icon: Globe2 },
   { id: 'cache', label: '缓存有效期', hint: 'TTL 与匹配策略', icon: Clock3 },
   { id: 'proxy', label: '抓取代理', hint: '代理列表与轮换', icon: Network },
   { id: 'domains', label: '域名规则', hint: '允许与拒绝列表', icon: ShieldCheck },
@@ -94,6 +94,66 @@ function parseLines(value: string): string[] {
     .filter(Boolean)
 }
 
+const MIXED_ROUTES = [
+  { name: 'MIXED-SG', label: '狮城线路', port: 50000 },
+  { name: 'MIXED-US', label: '美国线路', port: 50001 },
+  { name: 'MIXED-TW', label: '台湾线路', port: 50002 },
+  { name: 'MIXED-HK', label: '香港线路', port: 50003 },
+  { name: 'MIXED-JP', label: '日本线路', port: 50004 },
+  { name: 'MIXED-KR', label: '韩国线路', port: 50005 },
+  { name: 'MIXED-EU', label: '欧盟线路', port: 50006 },
+  { name: 'MIXED-AL', label: '国外线路', port: 50007 },
+  { name: 'MIXED-COLD', label: '冷门线路', port: 50008 },
+]
+
+interface ProxyRoute {
+  id: string
+  label: string
+  url?: string
+  isDirect?: boolean
+  disabled?: boolean
+  title?: string
+}
+
+function hostFromProxies(proxies: string[]): string | null {
+  for (const raw of proxies) {
+    try {
+      const host = new URL(raw).hostname
+      if (host) return host.replace(/^\[|\]$/g, '')
+    } catch {
+      // Ignore malformed entries and fall back to another proxy or the page host.
+    }
+  }
+  return null
+}
+
+function buildProxyRoutes(host: string): ProxyRoute[] {
+  const base = `http://${host}`
+  return [
+    {
+      id: 'direct',
+      label: '直连',
+      isDirect: true,
+    },
+    {
+      id: 'http-7890',
+      label: 'HTTP 线路',
+      url: `${base}:7890`,
+    },
+    {
+      id: 'socks-7891',
+      label: 'SOCKS 线路',
+      disabled: true,
+      title: '当前抓取后端仅支持 HTTP/HTTPS 代理',
+    },
+    ...MIXED_ROUTES.map((route) => ({
+      id: route.name,
+      label: route.label,
+      url: `${base}:${route.port}`,
+    })),
+  ]
+}
+
 function SectionHead({ title, description }: { title: string; description: string }) {
   return (
     <div className="min-w-0">
@@ -115,6 +175,7 @@ export function SettingsView({ onToast }: SettingsViewProps) {
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState<StatusState>({ tone: 'neutral', text: '修改将在保存后生效' })
+  const [proxyHost, setProxyHost] = useState(() => window.location.hostname || '127.0.0.1')
 
   const loadSettings = useCallback(async (announce = false) => {
     setLoading(true)
@@ -122,6 +183,8 @@ export function SettingsView({ onToast }: SettingsViewProps) {
     try {
       const payload = await cacheApi.settings()
       const next = toForm(payload)
+      const host = hostFromProxies(payload.fetch_proxies)
+      if (host) setProxyHost(host)
       setForm(next)
       setBaseline(next)
       if (announce) setStatus({ tone: 'neutral', text: '已还原为当前生效设置' })
@@ -223,6 +286,8 @@ export function SettingsView({ onToast }: SettingsViewProps) {
     try {
       const updated = await cacheApi.saveSettings(payload)
       const next = toForm(updated)
+      const host = hostFromProxies(updated.fetch_proxies)
+      if (host) setProxyHost(host)
       setForm(next)
       setBaseline(next)
       setStatus({ tone: 'success', text: '已保存并生效' })
@@ -234,6 +299,54 @@ export function SettingsView({ onToast }: SettingsViewProps) {
     } finally {
       setSaving(false)
     }
+  }
+
+  const proxyUrlString = form?.fetchProxies ?? ''
+  const activeProxyUrls = useMemo(() => parseLines(proxyUrlString), [proxyUrlString])
+  const directActive = activeProxyUrls.length === 0
+  const proxyRoutes = useMemo(() => {
+    const routes = buildProxyRoutes(proxyHost)
+    const known = new Set(routes.map((route) => route.url).filter(Boolean))
+    const extras = new Set<string>()
+    for (const url of [...parseLines(proxyUrlString), ...parseLines(baseline?.fetchProxies ?? '')]) {
+      if (!known.has(url)) extras.add(url)
+    }
+    for (const url of extras) {
+      routes.push({
+        id: `custom:${url}`,
+        label: '自定义线路',
+        url,
+      })
+    }
+    return routes
+  }, [proxyHost, proxyUrlString, baseline])
+
+  const toggleProxyRoute = (route: ProxyRoute) => {
+    if (!form || saving || route.disabled) return
+    touch()
+    setForm((current) => {
+      if (!current) return current
+      const active = parseLines(current.fetchProxies)
+      let next: string[]
+      if (route.isDirect) {
+        if (active.length === 0) {
+          const fallback = proxyRoutes.find((item) => item.id === 'http-7890')?.url
+          next = fallback ? [fallback] : []
+        } else {
+          next = []
+        }
+      } else if (route.url) {
+        const selected = new Set(active)
+        if (selected.has(route.url)) selected.delete(route.url)
+        else selected.add(route.url)
+        next = proxyRoutes
+          .filter((item) => item.url && selected.has(item.url))
+          .map((item) => item.url as string)
+      } else {
+        next = active
+      }
+      return { ...current, fetchProxies: next.join('\n') }
+    })
   }
 
   const formContent = !form ? null : tab === 'cache' ? (
@@ -351,27 +464,40 @@ export function SettingsView({ onToast }: SettingsViewProps) {
       <>
         <SectionHead
           title="抓取代理"
-          description="每行一个 HTTP 或 HTTPS 代理，抓取失败时按顺序轮换。保存后仅影响之后的抓取请求。"
+          description="选择可用的抓取线路，保存后仅影响之后的抓取请求。"
         />
-        <label className="flex min-w-0 flex-1 flex-col gap-[7px]">
-          <span className={FIELD_LABEL}>
-            代理列表
-            <span className={FIELD_HINT}>每行一个</span>
-          </span>
-          <textarea
-            className="field-control textarea min-h-[240px] flex-1 resize-y py-3 font-mono text-[12.5px] leading-[1.7]"
-            rows={10}
-            value={form.fetchProxies}
-            onChange={(event) => {
-              touch()
-              const value = event.target.value
-              setForm((current) => (current ? { ...current, fetchProxies: value } : current))
-            }}
-            placeholder={'http://127.0.0.1:7890\nhttp://127.0.0.1:7891'}
-            spellCheck={false}
-            disabled={saving}
-          />
-        </label>
+        <div className="grid grid-cols-2 gap-x-8 border-t border-line max-md:grid-cols-1">
+          {proxyRoutes.map((route) => {
+            const checked = route.isDirect
+              ? directActive
+              : Boolean(route.url && activeProxyUrls.includes(route.url))
+            return (
+              <label
+                key={route.id}
+                title={route.title}
+                className={cx(
+                  'flex items-center justify-between gap-4 border-b border-line py-4 max-md:py-3',
+                  route.disabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
+                )}
+              >
+                <span className="min-w-0 truncate text-[13.5px] leading-normal font-medium text-fg">
+                  {route.label}
+                </span>
+                <span className="relative inline-flex shrink-0 items-center">
+                  <input
+                    type="checkbox"
+                    className="peer sr-only"
+                    checked={checked}
+                    disabled={saving || route.disabled}
+                    onChange={() => toggleProxyRoute(route)}
+                    aria-label={`${checked ? '关闭' : '开启'} ${route.label} 线路`}
+                  />
+                  <span className="relative inline-block h-[19px] w-8 shrink-0 rounded-full bg-white/12 transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:size-[15px] after:rounded-full after:bg-[#c9c9d0] after:transition-[transform,background-color] after:duration-150 peer-checked:bg-accent peer-checked:after:translate-x-[13px] peer-checked:after:bg-[#fff7f0] peer-focus-visible:ring-2 peer-focus-visible:ring-accent/85 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-bg peer-disabled:opacity-50" />
+                </span>
+              </label>
+            )
+          })}
+        </div>
       </>
     ) : (
       <>
