@@ -4,9 +4,14 @@ use crate::content::{
     clean_markdown, looks_like_js_shell, to_markdown, JS_SHELL_NOTE, JS_SHELL_WARNING,
 };
 use crate::http_fetch::HttpFetcher;
+use crate::mcp_providers::{providers_from_config, McpProviderClient};
+use crate::method::FetchMethod;
+use crate::native::{NativeResearchOptions, RustXngNativeClient};
 use crate::render_pool::ObscuraRenderPool;
 use chrono::{Duration, SecondsFormat, Utc};
+use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration as StdDuration;
 use tokio::sync::Semaphore;
 use websearch_core::budget::truncate_to_token_budget;
 use websearch_core::config::Config;
@@ -94,6 +99,8 @@ pub struct FetchService {
     db: Arc<dyn Store>,
     settings: SettingsStore,
     http: Arc<HttpFetcher>,
+    native: Arc<RustXngNativeClient>,
+    mcp_providers: Arc<Vec<McpProviderClient>>,
     render_pool: Arc<ObscuraRenderPool>,
     logger: ServiceLogger,
     semaphore: Arc<Semaphore>,
@@ -107,6 +114,8 @@ impl FetchService {
         logger: ServiceLogger,
     ) -> Self {
         let http = Arc::new(HttpFetcher::new(config.clone(), settings.clone()));
+        let native = RustXngNativeClient::from_config(&config);
+        let mcp_providers = Arc::new(providers_from_config(&config));
         let render_pool = ObscuraRenderPool::from_config(&config);
         let semaphore = Arc::new(Semaphore::new(config.fetch_concurrency.max(1)));
         Self {
@@ -114,6 +123,8 @@ impl FetchService {
             db,
             settings,
             http,
+            native,
+            mcp_providers,
             render_pool,
             logger,
             semaphore,
@@ -122,6 +133,10 @@ impl FetchService {
 
     pub fn render_pool(&self) -> Arc<ObscuraRenderPool> {
         self.render_pool.clone()
+    }
+
+    pub fn mcp_providers(&self) -> Vec<McpProviderClient> {
+        self.mcp_providers.as_ref().clone()
     }
 
     /// Best-effort proxy port label for errors raised after proxy selection but
@@ -175,6 +190,38 @@ impl FetchService {
         render: bool,
         max_tokens: Option<usize>,
     ) -> Result<FetchOutcome, String> {
+        self.fetch_internal(url, max_chars, FetchMethod::Auto, render, max_tokens)
+            .await
+    }
+
+    pub async fn fetch_with_method(
+        &self,
+        url: &str,
+        max_chars: Option<usize>,
+        method: FetchMethod,
+        max_tokens: Option<usize>,
+    ) -> Result<FetchOutcome, String> {
+        self.fetch_internal(url, max_chars, method, false, max_tokens)
+            .await
+    }
+
+    pub async fn rustxng_research(
+        &self,
+        question: &str,
+        options: &NativeResearchOptions,
+    ) -> Result<Value, String> {
+        let timeout = StdDuration::from_millis(self.config.research_timeout_ms.max(1_000));
+        self.native.research(question, options, timeout).await
+    }
+
+    async fn fetch_internal(
+        &self,
+        url: &str,
+        max_chars: Option<usize>,
+        method: FetchMethod,
+        legacy_render: bool,
+        max_tokens: Option<usize>,
+    ) -> Result<FetchOutcome, String> {
         let limit = max_chars
             .unwrap_or(self.config.max_text_chars)
             .max(500)
@@ -182,7 +229,17 @@ impl FetchService {
         let _permit = self.semaphore.acquire().await.map_err(|e| e.to_string())?;
 
         if let Some(cached) = self.db.get_fetch_cache(url).await {
-            if !(render && cached.method != "obscura") {
+            let allow = match method {
+                FetchMethod::Auto => !(legacy_render && cached.method != "obscura"),
+                FetchMethod::Obscura => cached.method == "obscura",
+                FetchMethod::Http => cached.method == "http",
+                FetchMethod::ReadPage => cached.method == "read_page",
+                FetchMethod::ScrapePage => cached.method == "scrape_page",
+                FetchMethod::Parallel => cached.method == "parallel",
+                FetchMethod::Firecrawl => cached.method == "firecrawl",
+                FetchMethod::Context => cached.method == "context",
+            };
+            if allow {
                 let full = cached.markdown.clone();
                 let (markdown, truncated) = apply_output_limits(&full, limit, max_tokens);
                 return Ok(FetchOutcome {
@@ -205,11 +262,168 @@ impl FetchService {
             }
         }
 
+        match method {
+            FetchMethod::Obscura => {
+                self.fetch_obscura_explicit(url, limit, max_tokens).await
+            }
+            FetchMethod::ReadPage | FetchMethod::ScrapePage => {
+                self.fetch_native_page(url, method, limit, max_tokens).await
+            }
+            FetchMethod::Parallel | FetchMethod::Firecrawl | FetchMethod::Context => {
+                self.fetch_mcp_provider(url, method, limit, max_tokens).await
+            }
+            FetchMethod::Http => {
+                self.fetch_auto(url, limit, max_tokens, false, false).await
+            }
+            FetchMethod::Auto => {
+                self.fetch_auto(url, limit, max_tokens, true, legacy_render)
+                    .await
+            }
+        }
+    }
+
+    async fn fetch_obscura_explicit(
+        &self,
+        url: &str,
+        limit: usize,
+        max_tokens: Option<usize>,
+    ) -> Result<FetchOutcome, String> {
+        let (markdown, slot) = self
+            .render_pool
+            .render_markdown(
+                url,
+                self.config.render_timeout_ms,
+                MAX_CACHED_MARKDOWN_CHARS,
+                &self.logger,
+            )
+            .await
+            .map_err(|error| format!("Obscura render failed: {error}"))?;
+        let markdown = clean_markdown(&markdown);
+        if markdown.is_empty() {
+            return Err("Obscura returned empty Markdown".to_string());
+        }
+        let full_markdown: String = markdown.chars().take(MAX_CACHED_MARKDOWN_CHARS).collect();
+        let (limited_markdown, limited_truncated) =
+            apply_output_limits(&full_markdown, limit, max_tokens);
+        let outcome = FetchOutcome {
+            url: url.to_string(),
+            status: Some(200),
+            title: String::new(),
+            markdown: limited_markdown,
+            method: "obscura".to_string(),
+            content_type: "text/html".to_string(),
+            truncated: limited_truncated || markdown.chars().count() > limit,
+            max_chars: limit,
+            max_tokens,
+            proxy: Some(slot.proxy.clone()),
+            proxy_port: slot.proxy_port(),
+            cache_status: "miss".to_string(),
+            requires_js: false,
+            warning: None,
+            cached_at: None,
+        };
+        self.store_cache(url, &outcome, &full_markdown).await;
+        Ok(outcome)
+    }
+
+    async fn fetch_native_page(
+        &self,
+        url: &str,
+        method: FetchMethod,
+        limit: usize,
+        max_tokens: Option<usize>,
+    ) -> Result<FetchOutcome, String> {
+        let timeout = StdDuration::from_secs_f64(self.config.fetch_timeout.max(1.0));
+        let page = self.native.fetch_page(url, method, timeout).await?;
+        let full = page.markdown.trim().to_string();
+        if full.is_empty() {
+            return Err(format!("RustXNG {} returned empty content", method.as_str()));
+        }
+        let full_markdown: String = full.chars().take(MAX_CACHED_MARKDOWN_CHARS).collect();
+        let (limited_markdown, limited_truncated) =
+            apply_output_limits(&full_markdown, limit, max_tokens);
+        let outcome = FetchOutcome {
+            url: page.url,
+            status: Some(200),
+            title: page.title,
+            markdown: limited_markdown,
+            method: method.as_str().to_string(),
+            content_type: page.content_type,
+            truncated: page.truncated
+                || full.chars().count() > MAX_CACHED_MARKDOWN_CHARS
+                || limited_truncated
+                || full.chars().count() > limit,
+            max_chars: limit,
+            max_tokens,
+            proxy: None,
+            proxy_port: None,
+            cache_status: "miss".to_string(),
+            requires_js: false,
+            warning: None,
+            cached_at: None,
+        };
+        self.store_cache(url, &outcome, &full_markdown).await;
+        Ok(outcome)
+    }
+
+    async fn fetch_mcp_provider(
+        &self,
+        url: &str,
+        method: FetchMethod,
+        limit: usize,
+        max_tokens: Option<usize>,
+    ) -> Result<FetchOutcome, String> {
+        let provider = self
+            .mcp_providers
+            .iter()
+            .find(|provider| provider.name() == method.as_str())
+            .ok_or_else(|| format!("{} MCP provider is not configured", method.as_str()))?;
+        let timeout = StdDuration::from_secs_f64(self.config.fetch_timeout.max(1.0));
+        let page = provider.fetch(url, timeout).await?;
+        let full = page.markdown.trim().to_string();
+        if full.is_empty() {
+            return Err(format!("{} MCP returned empty content", method.as_str()));
+        }
+        let full_markdown: String = full.chars().take(MAX_CACHED_MARKDOWN_CHARS).collect();
+        let (limited_markdown, limited_truncated) =
+            apply_output_limits(&full_markdown, limit, max_tokens);
+        let outcome = FetchOutcome {
+            url: page.url,
+            status: Some(200),
+            title: page.title,
+            markdown: limited_markdown,
+            method: method.as_str().to_string(),
+            content_type: page.content_type,
+            truncated: page.truncated
+                || full.chars().count() > MAX_CACHED_MARKDOWN_CHARS
+                || limited_truncated
+                || full.chars().count() > limit,
+            max_chars: limit,
+            max_tokens,
+            proxy: None,
+            proxy_port: None,
+            cache_status: "miss".to_string(),
+            requires_js: false,
+            warning: None,
+            cached_at: None,
+        };
+        self.store_cache(url, &outcome, &full_markdown).await;
+        Ok(outcome)
+    }
+
+    async fn fetch_auto(
+        &self,
+        url: &str,
+        limit: usize,
+        max_tokens: Option<usize>,
+        allow_render: bool,
+        legacy_render: bool,
+    ) -> Result<FetchOutcome, String> {
         let http_result = self.http.fetch(url).await;
         let response = match http_result {
             Ok(response) => response,
             Err(error) => {
-                if !(render && self.config.render_enabled) {
+                if !(allow_render && legacy_render && self.config.render_enabled) {
                     return Err(error);
                 }
                 let (markdown, slot) = match self
@@ -264,7 +478,11 @@ impl FetchService {
         let mut render_error: Option<String> = None;
 
         let has_valid_http = !requires_js && !full_markdown.trim().is_empty();
-        if self.config.render_enabled && !has_valid_http && (requires_js || render) {
+        if allow_render
+            && self.config.render_enabled
+            && !has_valid_http
+            && (requires_js || legacy_render)
+        {
             match self
                 .render_pool
                 .render_markdown(
@@ -333,7 +551,7 @@ impl FetchService {
             } else if final_markdown.chars().count() < 300 {
                 final_markdown = format!("{}\n\n{}", JS_SHELL_NOTE, final_markdown);
             }
-        } else if render && render_failed {
+        } else if allow_render && legacy_render && render_failed {
             warning = Some(match render_error {
                 Some(error) => format!("{RENDER_FALLBACK_WARNING} ({})", short_error(&error)),
                 None => RENDER_FALLBACK_WARNING.to_string(),

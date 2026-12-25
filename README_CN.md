@@ -32,9 +32,11 @@
 
 | 进程 | 监听地址 | 作用 |
 |---|---|---|
-| RustXNG | `127.0.0.1:29483` | 元搜索与多引擎结果聚合 |
+| RustXNG | `127.0.0.1:29483` | 元搜索与多引擎结果聚合（经 meow-rs 代理） |
+| RustXNG 直连抓取池 | `127.0.0.1:29486`–`29490` | 5 个无代理直连实例，供原生 `read_page`/`scrape_page` 使用（每实例 4 并发，共 20） |
+| RustXNG 直连 research | `127.0.0.1:29491` | 无代理直连实例，供 `mode="research"` 多步检索与网页读取 |
 | Obscura 浏览器 MCP | `127.0.0.1:3000/mcp` | 供 `browser` 使用的常驻浏览器会话 |
-| Obscura 渲染 worker | `127.0.0.1:3100/mcp` 起 | 供 `fetch_page` 使用的常驻 JS 渲染池 |
+| Obscura 渲染 worker | `127.0.0.1:3100/mcp` 起（共 20 个） | 供 `fetch_page` 使用的常驻 JS 渲染池，支持 20 路并发 |
 | websearch-mcp | `0.0.0.0:8000` | MCP 接口、控制台 API、健康检查和单文件控制台 |
 
 容器对外只暴露服务端口 `8000`，Compose 将其映射为宿主机 `50053`。
@@ -142,14 +144,23 @@ docker compose build \
 | `EXA_NUM_RESULTS` | `8` | 每次 Exa 搜索返回结果数（1–20） |
 | `EXA_TIMEOUT_MS` | `8000` | Exa MCP 单次请求超时（毫秒） |
 | `EXA_MIN_INTERVAL_MS` | `2000` | 两次 Exa 请求的最小间隔（毫秒），避免触发免费限速 |
-| `FETCH_TIMEOUT` | `20` | 静态抓取超时（秒） |
+| `PARALLEL_ENABLED` / `FIRECRAWL_ENABLED` / `CONTEXT_ENABLED` | `true` | 是否启用免 Key 的 Parallel、Firecrawl、Context.dev 下游 MCP（同时作为搜索虚拟引擎 `parallel`/`firecrawl`/`context` 与抓取 method） |
+| `PARALLEL_MCP_URL` / `FIRECRAWL_MCP_URL` / `CONTEXT_MCP_URL` | 官方 hosted MCP 地址 | 分别为 `https://mcp.parallel.ai/mcp`、`https://mcp.firecrawl.dev/v2/mcp`、`https://mcp.context.dev/mcp` |
+| `PARALLEL_PROXY` / `FIRECRAWL_PROXY` / `CONTEXT_PROXY` | 空 | 可选独立 MCP 请求代理；默认直连 |
+| `PARALLEL_NUM_RESULTS` / `FIRECRAWL_NUM_RESULTS` / `CONTEXT_NUM_RESULTS` | `8` | 每个下游 MCP 每次搜索最多返回结果数（1–20） |
+| `PARALLEL_TIMEOUT_MS` / `FIRECRAWL_TIMEOUT_MS` / `CONTEXT_TIMEOUT_MS` | `8000` / `10000` / `10000` | 下游 MCP 搜索请求超时（毫秒） |
+| `PARALLEL_MIN_INTERVAL_MS` / `FIRECRAWL_MIN_INTERVAL_MS` / `CONTEXT_MIN_INTERVAL_MS` | `2000` | 同一 MCP 两次请求的最小间隔（毫秒）；429/额度限制会冷却 60 秒 |
+| `RUSTXNG_FETCH_URLS` | 5 个直连实例 `29486`–`29490` | 原生 `read_page`/`scrape_page` 使用的 RustXNG 直连实例（supervisor 自动注入） |
+| `RUSTXNG_RESEARCH_URL` | `http://127.0.0.1:29491` | 原生 `research` 使用的 RustXNG 直连实例（supervisor 自动注入） |
+| `RESEARCH_TIMEOUT_MS` | `135000` | 服务端等待 RustXNG research 的超时（毫秒） |
+| `FETCH_TIMEOUT` | `20` | 静态抓取、原生 RustXNG 与 MCP 抓取请求超时（秒） |
 | `FETCH_PROXY_TIMEOUT` | `2` | 单代理静态抓取超时（秒） |
-| `FETCH_CONCURRENCY` | `8` | 最大并发抓取数 |
+| `FETCH_CONCURRENCY` | `20` | 最大并发抓取数（含 Obscura、RustXNG read/scrape、MCP 抓取） |
 | `MAX_FETCH_BYTES` | `5000000` | 静态抓取响应体上限 |
 | `MAX_TEXT_CHARS` | `20000` | 默认 Markdown 返回字符上限 |
 | `RENDER_ENABLED` | `1` | 是否启用 Obscura 渲染 |
 | `RENDER_TIMEOUT_MS` | `8000` | HTTP 内容无效/缺失后的独立渲染超时（毫秒） |
-| `RENDER_CONCURRENCY` | `2` | 常驻 Obscura 渲染 worker 数量（1–4） |
+| `RENDER_CONCURRENCY` | `20` | 常驻 Obscura 渲染 worker 数量（1–20） |
 | `SEARCH_CONCURRENCY` | `2` | 同时发往 RustXNG 的上游搜索并发上限（1–5），压低批量查询突发 |
 | `SEARCH_MIN_INTERVAL_MS` | `1000` | 两次上游搜索启动的最小间隔（毫秒），配合 RustXNG host spacing 降低触发封禁概率 |
 | `MCP_CORS_ORIGINS` | localhost 列表 | 允许的 CORS 来源，逗号分隔 |
@@ -187,13 +198,14 @@ MCP 接口为 `/mcp`（Streamable HTTP，无状态 JSON-RPC），支持 `initial
 
 统一最终响应（同时作为 SSE `done` 事件 payload）：
 
-- 始终包含：`queries`、`requested_filters`、`applied_filters`、`unsupported_filters`、`per_query`、`results`、`page_size`、`has_more`、`total_available`、`engines`、`duplicates`、`diagnostics`、`timings`（`cache_ms`/`rustxng_ms`/`total_ms`）、`cache_status`、`stale`、`from_cache`、`warnings`。
+- 始终包含：`queries`、`requested_filters`、`applied_filters`、`unsupported_filters`、`per_query`、`results`、`page_size`、`has_more`、`total_available`、`engines`、`duplicates`、`diagnostics`、`timings`（`cache_ms`/`rustxng_ms`/`total_ms`）、`cache_status`、`stale`、`from_cache`、`warnings`；`mode="research"` 时额外包含可选 `research` 报告字段。
 - 每条结果始终包含 `query_index`、`rank`、`score`、`title`、`url`、`snippet`、`engine`、`engines`、`published_date`（`YYYY-MM-DD` 或 `null`）。结果按 `(query_index, rank)` 排序；每个查询的 `rank` 从 1 开始，score 仅在同一查询内可比。
 - `per_query[i]` 包含 `query_index`、`query`、`result_count`、`timings`、`diagnostics`、`warnings`、`cache_status`、`stale`（及可选 `error`）。
 - `diagnostics.code` 取值：`ok`、`no_match`、`filtered_out`、`all_engines_failed`、`rate_limited`、`unsupported_combination`、`empty_query`；结果为空时绝不为 `ok`。`diagnostics.dropped` 分别统计 `outside_time_range`、`unknown_date`、`duplicate`、`unsupported_filter`、`low_relevance`、`adult`、`ad`；`engines_failed` 列出失败引擎；`unsupported_filters` 对每个不支持的过滤条件给出说明。
 - `engines` 包含 `requested`、`selected`、`succeeded`、`contributed` 和 `stats`（`name`、`status`=`ok|timeout|error|rate_limited|skipped`、`ms`、`returned`、`kept`）。
 - 可选的 `max_tokens` 会按估算 Token 预算裁剪响应结果，超出部分从末尾移除并附带告警；若全部被裁剪则 diagnostics 置为 `filtered_out`。
-- Exa 下游：默认通过 Exa 免费 hosted MCP（`https://mcp.exa.ai/mcp` 的 `web_search_exa`，无需 API Key）作为独立引擎接入，与 RustXNG 并发检索后统一去重、相关度重排与缓存；结果数量/超时/最小间隔可通过 `EXA_*` 环境变量调整，遇到 429 会冷却 60 秒并自动跳过，不影响其他引擎。
+- 下游搜索模式：默认通过免 Key hosted MCP 接入 Exa（`web_search_exa`）、Parallel（`web_search`）、Firecrawl（`firecrawl_search`）、Context.dev（`search`），作为虚拟引擎 `exa`、`parallel`、`firecrawl`、`context` 与 RustXNG 并发检索后统一去重、相关度重排与缓存；各自有超时/最小间隔/结果数/启用开关，遇到 429 或额度限制会冷却 60 秒并自动跳过，不影响其他引擎。Context.dev 免 Key 搜索与默认参数抓取可用，部分额外抓取参数可能要求 OAuth/Key。
+- `mode` 搜索模式：默认 `search` 使用上述增强管线；`mode="research"` 调用 RustXNG 原生 research（多子查询检索 + 网页读取），结果映射到统一的 `results`（每条带 `content`），并在 `research` 字段返回 `queries`、`report`、`llm_used`、`status`、`budget_usage` 等；可用 `research_depth`（1–3）、`research_max_queries`（1–10）、`research_max_sources`（1–50）调整。research 忽略 `categories`/`engines`/`time_range`/`language` 并给出 warning，仍执行服务端安全过滤；research 模式/参数参与缓存键。
 - 查询建议：硬件/技术问题优先使用简洁英文关键词（如 `MI50 amber LED Instinct`、`X99 Q-code b4`）并配合 `categories=["it"]` 或 `["general","it"]` 限定引擎；中文社区问题可直接用中文关键词。`cnbing` 与 `360search` 同时归入 `general`、`it` 分类，`categories=["it"]` 也会包含这两个中文引擎以及 GitHub/Stack Overflow 等技术引擎。
 - 可选两段式内容增强：`content="none"|"highlight"|"full"`（默认 `none`）、`content_chars`、`content_top_k`。`highlight` 对前 N 条结果（默认 5 条）走静态 HTTP 抓取 + readability 正文抽取/清洗，并截断到 `content_chars`（默认 800）；`full` 对前 N 条（默认 3 条）返回清洗后的整页 Markdown（默认上限 12000 字），仅当静态 HTTP 缺失/JS 壳时才回退 Obscura 渲染。启用后每个命中结果的 `SearchResult` 增加可选 `content` 字段，默认 `none` 时响应结构不变；内容模式与字数/条数参与缓存键。
 - 去重时会规范化 URL（去 fragment、`www.`、尾部 `/`）和 arXiv 版本号（`1707.01378` 与 `1707.01378v1` 视为同一篇），保留分数最高的结果，合并数量计入 `duplicates`。
@@ -218,17 +230,18 @@ MCP `POST /mcp` 的单条 `web_search` 始终返回 SSE（`event: message` JSON-
 
 ### `fetch_page`
 
-`fetch_page` / `POST /fetch` 接收 `url`（字符串、数组或对象 `{url,max_chars,render}`）、`max_chars`（默认 `12000`，支持全局整数/数组/按 URL 覆盖，范围 500–50000）、可选 `max_tokens` 和 `render`。
+`fetch_page` / `POST /fetch` 接收 `url`（字符串、数组或对象 `{url,max_chars,max_tokens,method,render}`）、`max_chars`（默认 `12000`，支持全局整数/数组/按 URL 覆盖，范围 500–50000）、可选 `max_tokens`、`method` 和 `mode`（method 别名）。`method` 支持：`auto`（默认，先静态 HTTP，正文缺失/JS 壳时回退 Obscura）、`http`（仅静态 HTTP）、`obscura`（强制常驻 Obscura 渲染；`render=true` 为兼容别名）、`read_page`（RustXNG 原生正文抽取）、`scrape_page`（RustXNG 原生结构保留 Markdown）、`parallel`/`firecrawl`/`context`（Parallel/Firecrawl/Context.dev MCP 抓取）。不同 method 的缓存互不混用。
 
 返回结构化 JSON：
 
-`{ "results": [ { "url", "status": "ok|error", "http_status", "title", "markdown", "method", "cache_status", "requires_js", "warning", "cached_at", "content_type", "proxy_port", "max_chars", "truncated", "ms", "error_code", "message" } ], "batch_total_ms": 0 }`
+`{ "results": [ { "url", "status": "ok|error", "http_status", "title", "markdown", "method", "cache_status", "requires_js", "warning", "cached_at", "content_type", "proxy_port", "proxy_route", "max_chars", "truncated", "ms", "error_code", "message" } ], "batch_total_ms": 0 }`
 
-- 每个 URL 独立成功或失败；失败项返回 `status: "error"`、`error_code`、`message`、`ms`。
+- 每个 URL 独立成功或失败；失败项返回 `status: "error"`、`error_code`、`message`、`ms`。`proxy_route` 记录实际线路：native RustXNG 显示 `RustXNG 直连`，MCP 抓取显示对应 `Parallel MCP`/`Firecrawl MCP`/`Context.dev MCP`。
 - 截断状态使用布尔字段 `truncated: true`。可选 `max_tokens`（全局整数、按 URL 数组或对象字段）按 URL 严格限制估算 Token 预算。
+- `read_page`/`scrape_page` 分别对应 RustXNG 原生 `read_page`（可读纯文本）与 `scrape_page`（Markdown 正文 + title/metadata）管线，通过 5 个无代理 RustXNG 直连实例（每实例 4 并发）提供 20 路并发抓取；RustXNG 在配置代理时出于 SSRF 校验会拒绝页面读取，因此与经 meow-rs 的搜索实例隔离。
 - HTML 转 Markdown 前会额外剥离 `script/style/noscript/nav/header/footer/aside/form/dialog/template/svg/canvas/iframe` 等常见站点杂码，减少导航栏和广告噪音。
-- 抓取策略先 HTTP，拿不到有效正文才 render（`render_timeout_ms` 默认 `8000`），避免像 excalidraw 那样卡满 30 秒。
-- 批量抓取并发执行（单次最多 10 个 URL，默认并发上限 `FETCH_CONCURRENCY=8`），返回每个 URL 的 `ms` 和 `batch_total_ms`。
+- `auto` 抓取先 HTTP，拿不到有效正文才 render（`render_timeout_ms` 默认 `8000`），避免像 excalidraw 那样卡满 30 秒；`obscura` 使用 20 个常驻渲染 worker 支持 20 路并发。
+- 批量抓取并发执行（单次最多 20 个 URL，默认并发上限 `FETCH_CONCURRENCY=20`，覆盖 Obscura、scrape、read 及 MCP 抓取），返回每个 URL 的 `ms` 和 `batch_total_ms`。
 
 ### `browser`
 
@@ -253,7 +266,7 @@ MCP `POST /mcp` 的单条 `web_search` 始终返回 SSE（`event: message` JSON-
 
 修改类接口要求同源 `Origin` 请求头。引擎接口读取 RustXNG `/config`，并合并内置的 RustXNG 引擎目录（共 178 项，包含默认启用引擎和 Bing 等可选禁用引擎，位于 `websearch-core` crate），将覆盖写入 `searxng-engine-overrides.json`，通过标记文件通知 supervisor 重启 RustXNG，并报告应用状态。`deploy/settings.yml` 采用低 QPS、防封导向配置：
 
-- 默认 `general` 使用 `cnbing`、`xpath` 版 `360search`、`wikipedia`、`doc catalog`（RustXNG 1.4.1 新增官方文档目录引擎）以及 Exa；`categories=["it"]` 为 `cnbing`、`360search`、`github`、`stack overflow`、`doc catalog`（5 个，另含 Exa）；`categories=["science"]` 为 `arxiv`、`crossref`、`semantic scholar`、`pubmed`（4 个）；`categories=["packages"]` 为 `crates.io`、`npm`、`pypi`、`packagist`（4 个）。
+- 默认 `general` 使用 `cnbing`、`xpath` 版 `360search`、`wikipedia`、`doc catalog`（RustXNG 1.4.1 新增官方文档目录引擎）以及 Exa/Parallel/Firecrawl/Context 下游 MCP；`categories=["it"]` 为 `cnbing`、`360search`、`github`、`stack overflow`、`doc catalog`（5 个，另含 4 个下游 MCP）；`categories=["science"]` 为 `arxiv`、`crossref`、`semantic scholar`、`pubmed`（4 个）；`categories=["packages"]` 为 `crates.io`、`npm`、`pypi`、`packagist`（4 个）。
 - 被当前出口 IP 拦截/限流的 `duckduckgo`、`brave`、`mojeek`、`yandex`、`qwant`、`quark` 保持启用但移入 `web` 分类，不再参与每次默认查询；显式传 `categories=["web"]` 或 `engines=[...]` 时才访问，避免反复触发验证码。
 - `mdn`、`wiby`、`mwmbl`、`wikipedia entities/any words`、`wikidata`、`wikispecies`、`repology`、`europepmc`、`hex`、`rubygems`、`e-gov laws`、`www.bing.com` 已禁用；RustXNG 1.4.1 移除了旧内置 `baidu`/`sogou`/`360search` 类型，因此 `360search` 改为自定义 XPath 引擎，`baidu`/`sogou` 不再配置。
 - 防封参数：`search.timeout_limit=3.0`；`ban_time_on_fail=300`、`max_ban_time_on_fail=3600`；`suspended_times` 对 CAPTCHA/Access denied 挂起 7200s、Too many requests 1800s、Timeout 300s；`outgoing.host_spacing_ms=1200` 并对 Bing/360/Sogou 设 1800ms、对敏感站点设 3000ms；`outgoing.retries=0` 失败后不自动重试。服务层 `SEARCH_CONCURRENCY=2` 限制并发、`SEARCH_MIN_INTERVAL_MS=1000` 限制全局启动间隔，熔断器按失败原因冷却（CAPTCHA/拒绝 1 小时起、超时 180 秒起，最长 6 小时，并尊重 RustXNG 返回的剩余挂起时间）。

@@ -26,6 +26,15 @@ impl AppState {
         let (log_tx, log_rx) = tokio::sync::mpsc::unbounded_channel();
         let logger = ServiceLogger::new(log_tx);
         let fetch = FetchService::new(config.clone(), db.clone(), settings.clone(), logger.clone());
+        let mut providers = vec![websearch_search::providers::SearchProvider::Exa(
+            websearch_search::exa::ExaClient::new(&config),
+        )];
+        providers.extend(
+            fetch
+                .mcp_providers()
+                .into_iter()
+                .map(websearch_search::providers::SearchProvider::Mcp),
+        );
         let search = SearchService {
             db: db.clone(),
             rustxng: websearch_search::RustXngClient::new(config.rustxng_url.clone()),
@@ -37,7 +46,7 @@ impl AppState {
             )),
             upstream_spacing: Arc::new(tokio::sync::Mutex::new(tokio::time::Instant::now())),
             search_min_interval_ms: config.search_min_interval_ms,
-            exa: websearch_search::exa::ExaClient::new(&config),
+            providers,
         };
         let state = Self {
             config,

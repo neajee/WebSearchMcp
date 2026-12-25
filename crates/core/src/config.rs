@@ -62,12 +62,46 @@ fn database_url_from_env() -> String {
 }
 
 #[derive(Clone, Debug)]
+pub struct McpProviderConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub proxy: String,
+    pub num_results: usize,
+    pub timeout_ms: u64,
+    pub min_interval_ms: u64,
+}
+
+fn mcp_provider_config(
+    prefix: &str,
+    default_url: &str,
+    default_timeout_ms: u64,
+) -> McpProviderConfig {
+    let key = |suffix: &str| format!("{prefix}_{suffix}");
+    McpProviderConfig {
+        enabled: env_flag(&key("ENABLED"), true),
+        url: env::var(key("MCP_URL"))
+            .unwrap_or_else(|_| default_url.to_string())
+            .trim()
+            .to_string(),
+        proxy: env::var(key("PROXY"))
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        num_results: env_u64(&key("NUM_RESULTS"), 8).clamp(1, 20) as usize,
+        timeout_ms: env_u64(&key("TIMEOUT_MS"), default_timeout_ms).max(1_000),
+        min_interval_ms: env_u64(&key("MIN_INTERVAL_MS"), 2_000),
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Config {
     pub port: u16,
     pub database_path: PathBuf,
     pub database_url: String,
     pub console_html: PathBuf,
     pub rustxng_url: String,
+    pub rustxng_fetch_urls: Vec<String>,
+    pub rustxng_research_url: String,
     pub obscura_bin: String,
     pub obscura_mcp_url: String,
     pub obscura_render_urls: Vec<String>,
@@ -87,8 +121,12 @@ pub struct Config {
     pub exa_num_results: usize,
     pub exa_timeout_ms: u64,
     pub exa_min_interval_ms: u64,
+    pub parallel: McpProviderConfig,
+    pub firecrawl: McpProviderConfig,
+    pub context: McpProviderConfig,
     pub fetch_timeout: f64,
     pub fetch_proxy_timeout: f64,
+    pub research_timeout_ms: u64,
     pub fetch_concurrency: usize,
     pub max_fetch_bytes: usize,
     pub max_text_chars: usize,
@@ -176,6 +214,20 @@ impl Config {
                 .unwrap_or_else(|_| "http://127.0.0.1:29483".to_string())
                 .trim_end_matches('/')
                 .to_string(),
+            rustxng_fetch_urls: {
+                let configured = env_list("RUSTXNG_FETCH_URLS");
+                if configured.is_empty() {
+                    (0..5)
+                        .map(|index| format!("http://127.0.0.1:{}", 29486 + index))
+                        .collect()
+                } else {
+                    configured
+                }
+            },
+            rustxng_research_url: env::var("RUSTXNG_RESEARCH_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:29491".to_string())
+                .trim_end_matches('/')
+                .to_string(),
             obscura_bin: env::var("OBSCURA_BIN").unwrap_or_else(|_| "obscura".to_string()),
             obscura_mcp_url: env::var("OBSCURA_MCP_URL")
                 .unwrap_or_default()
@@ -185,7 +237,7 @@ impl Config {
             obscura_render_proxies: env_list("OBSCURA_RENDER_PROXIES"),
             render_enabled: env_flag("RENDER_ENABLED", true),
             render_timeout_ms: env_u64("RENDER_TIMEOUT_MS", 8_000).max(500),
-            render_concurrency: env_u64("RENDER_CONCURRENCY", 2).max(1) as usize,
+            render_concurrency: env_u64("RENDER_CONCURRENCY", 20).clamp(1, 20) as usize,
             search_concurrency: env_u64("SEARCH_CONCURRENCY", 2).clamp(1, 5) as usize,
             search_min_interval_ms: env_u64("SEARCH_MIN_INTERVAL_MS", 1000),
             proxy_core_port: env_u64(
@@ -210,9 +262,25 @@ impl Config {
             exa_num_results: env_u64("EXA_NUM_RESULTS", 8).clamp(1, 20) as usize,
             exa_timeout_ms: env_u64("EXA_TIMEOUT_MS", 8_000).max(1_000),
             exa_min_interval_ms: env_u64("EXA_MIN_INTERVAL_MS", 2_000),
+            parallel: mcp_provider_config(
+                "PARALLEL",
+                "https://mcp.parallel.ai/mcp",
+                8_000,
+            ),
+            firecrawl: mcp_provider_config(
+                "FIRECRAWL",
+                "https://mcp.firecrawl.dev/v2/mcp",
+                10_000,
+            ),
+            context: mcp_provider_config(
+                "CONTEXT",
+                "https://mcp.context.dev/mcp",
+                10_000,
+            ),
             fetch_timeout: env_float("FETCH_TIMEOUT", 20.0),
             fetch_proxy_timeout: env_float("FETCH_PROXY_TIMEOUT", 2.0),
-            fetch_concurrency: env_u64("FETCH_CONCURRENCY", 8).max(1) as usize,
+            research_timeout_ms: env_u64("RESEARCH_TIMEOUT_MS", 135_000).max(1_000),
+            fetch_concurrency: env_u64("FETCH_CONCURRENCY", 20).max(1) as usize,
             max_fetch_bytes: env_u64("MAX_FETCH_BYTES", 5_000_000) as usize,
             max_text_chars: env_u64("MAX_TEXT_CHARS", 20_000) as usize,
             fetch_proxies,

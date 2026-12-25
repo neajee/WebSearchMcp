@@ -7,6 +7,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use websearch_core::models::{ContentMode, ContentOptions};
+use websearch_search::SearchModeOptions;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -78,6 +79,10 @@ pub async fn test_search_stream(
         .and_then(Value::as_u64)
         .map(|item| item as usize);
     let content = ContentOptions::from_parts(content_mode, content_chars, content_top_k);
+    let mode_options = match SearchModeOptions::parse(&value) {
+        Ok(options) => options,
+        Err(message) => return json_error(&message, StatusCode::BAD_REQUEST),
+    };
     let max_tokens = value
         .get("max_tokens")
         .and_then(Value::as_u64)
@@ -88,7 +93,7 @@ pub async fn test_search_stream(
         let data = if queries.len() > 1 {
             task_state
                 .search
-                .web_search_many_with_events(
+                .web_search_many_with_mode_events(
                     queries,
                     categories,
                     engines,
@@ -96,6 +101,7 @@ pub async fn test_search_stream(
                     time_range,
                     language,
                     safesearch,
+                    mode_options.clone(),
                     content,
                     Some(tx.clone()),
                 )
@@ -104,7 +110,7 @@ pub async fn test_search_stream(
             let query = queries.first().cloned().unwrap_or_default();
             task_state
                 .search
-                .web_search_with_events(
+                .web_search_with_mode_events(
                     &query,
                     categories,
                     engines,
@@ -112,6 +118,7 @@ pub async fn test_search_stream(
                     time_range,
                     language,
                     safesearch,
+                    mode_options,
                     content,
                     0,
                     Some(tx.clone()),

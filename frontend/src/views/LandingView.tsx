@@ -93,7 +93,7 @@ const FAQS = [
   {
     question: '我的数据存在哪里？',
     answer:
-      '搜索缓存、运行设置、引擎快照与抓取缓存都保存在本机的 data 目录。DuckDB 文件会定期 checkpoint 并备份，不依赖外部缓存服务。',
+      '搜索缓存、运行设置、引擎快照与抓取缓存保存在本机的 data 目录，支持 PostgreSQL 或内置 SQLite，不依赖外部缓存服务。',
   },
   {
     question: '怎么接入我的模型？',
@@ -118,7 +118,7 @@ const FAQS = [
   {
     question: '会执行网页 JavaScript 吗？',
     answer:
-      '会。静态页面先由 curl_cffi 快速抓取；检测到空壳 SPA 页面时自动切换到内置的 Obscura 无头浏览器（V8 + stealth）渲染后再转为 Markdown，也可以传入 render=true 强制渲染。',
+      '会。抓取支持原生 RustXNG read_page / scrape_page、并行 MCP 抓取、静态 HTTP 以及内置 Obscura 无头浏览器渲染；auto 模式下检测到空壳 SPA 会自动回退 Obscura，也可以显式指定 method=obscura 强制渲染，单批最多 20 路并发。',
   },
 ]
 

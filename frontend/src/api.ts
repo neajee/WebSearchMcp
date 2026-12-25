@@ -104,10 +104,11 @@ export const cacheApi = {
       query: string[]
       time_range?: string
       language?: string
+      mode?: string
     },
     onEvent?: (event: string, data: TestSearchResponse) => void,
   ) => streamSearch(payload, onEvent),
-  testFetch: (payload: { url: string; render?: boolean; max_chars?: number }) =>
+  testFetch: (payload: { url: string; method?: string; render?: boolean; max_chars?: number }) =>
     request<BatchFetchResponse>('/fetch', { method: 'POST', body: payload }),
 }
 
@@ -116,6 +117,7 @@ async function streamSearch(
     query: string[]
     time_range?: string
     language?: string
+    mode?: string
   },
   onEvent?: (event: string, data: TestSearchResponse) => void,
 ): Promise<TestSearchResponse> {

@@ -178,6 +178,71 @@ fn unescape_html(value: &str) -> String {
         .replace("&nbsp;", " ")
 }
 
+
+fn md_image_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"!\[([^\]]*)\]\([^)]*\)").unwrap())
+}
+fn md_link_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"\[([^\]]+)\]\([^)]*\)").unwrap())
+}
+fn md_heading_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?m)^\s{0,3}#{1,6}\s+").unwrap())
+}
+fn md_quote_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?m)^\s{0,3}>\s?").unwrap())
+}
+fn md_list_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?m)^\s*(?:[-*+]|\d+\.)\s+").unwrap())
+}
+fn md_fence_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?m)^\s*```.*$").unwrap())
+}
+fn md_rule_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(?m)^\s*(?:[-*_]\s*){3,}$").unwrap())
+}
+fn md_inline_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"(\*\*|__|~~|`+)").unwrap())
+}
+fn md_escape_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"\\([\\`*_{}\[\]()#+\-.!>])").unwrap())
+}
+fn md_blank_lines_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"\n{3,}").unwrap())
+}
+
+/// Convert RustXNG's structure-preserving Markdown into plain readable text
+/// for the `read_page` fetch mode.
+pub fn markdown_to_text(markdown: &str) -> String {
+    let text = md_escape_pattern().replace_all(markdown, "$1");
+    let text = md_fence_pattern().replace_all(&text, "");
+    let text = md_rule_pattern().replace_all(&text, "");
+    let text = md_image_pattern().replace_all(&text, "$1");
+    let text = md_link_pattern().replace_all(&text, "$1");
+    let text = md_heading_pattern().replace_all(&text, "");
+    let text = md_quote_pattern().replace_all(&text, "");
+    let text = md_list_pattern().replace_all(&text, "");
+    let text = md_inline_pattern().replace_all(&text, "");
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| line.trim_end().to_string())
+        .collect();
+    let joined = lines.join("\n");
+    md_blank_lines_pattern()
+        .replace_all(joined.trim(), "\n\n")
+        .trim()
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +274,19 @@ mod tests {
         assert!(markdown.contains("MI50 Guide"));
         assert!(markdown.contains("real article body"));
         assert!(!markdown.contains("Promotional sidebar noise"));
+    }
+
+    #[test]
+    fn markdown_to_text_strips_markup() {
+        let markdown = "# Title\n\nRead [the docs](https://example.com) and **bold** text.\n\n```rust\nprintln!(\\\"hi\\\");\n```\n\n- item one\n- item two\n\n> quote\n";
+        let text = markdown_to_text(markdown);
+        assert!(text.contains("Title"));
+        assert!(text.contains("Read the docs and bold text."));
+        assert!(text.contains("println!"));
+        assert!(text.contains("item one"));
+        assert!(text.contains("quote"));
+        assert!(!text.contains("](https://example.com)"));
+        assert!(!text.contains("```"));
     }
 
     #[test]

@@ -32,9 +32,11 @@ The single container is supervised by `websearch-supervisor`, which starts, moni
 
 | Process | Bind | Purpose |
 |---|---|---|
-| RustXNG | `127.0.0.1:29483` | Metasearch engine and provider aggregation |
+| RustXNG | `127.0.0.1:29483` | Metasearch engine and provider aggregation (through the meow-rs proxy) |
+| RustXNG direct fetch pool | `127.0.0.1:29486`–`29490` | Five direct no-proxy instances for native `read_page`/`scrape_page` (4 concurrent each, 20 total) |
+| RustXNG direct research | `127.0.0.1:29491` | Direct no-proxy instance for `mode="research"` multi-step search and page reads |
 | Obscura browser MCP | `127.0.0.1:3000/mcp` | Persistent browser session for `browser` |
-| Obscura render workers | `127.0.0.1:3100/mcp` + | Resident JS rendering pool for `fetch_page` |
+| Obscura render workers | `127.0.0.1:3100/mcp`+ (20 total) | Resident JS rendering pool for `fetch_page`, 20 concurrent renders |
 | websearch-mcp | `0.0.0.0:8000` | MCP endpoint, console API, health and static console |
 
 Only port `8000` is exposed by the server process; Compose publishes it as `50053`.
@@ -142,14 +144,23 @@ docker compose build \
 | `EXA_NUM_RESULTS` | `8` | Results per Exa search (1–20) |
 | `EXA_TIMEOUT_MS` | `8000` | Exa MCP request timeout in milliseconds |
 | `EXA_MIN_INTERVAL_MS` | `2000` | Minimum interval between Exa requests (ms) to stay within free limits |
-| `FETCH_TIMEOUT` | `20` | Static fetch timeout in seconds |
+| `PARALLEL_ENABLED` / `FIRECRAWL_ENABLED` / `CONTEXT_ENABLED` | `true` | Enable the keyless Parallel, Firecrawl and Context.dev MCP providers (search engines `parallel`/`firecrawl`/`context` and fetch methods) |
+| `PARALLEL_MCP_URL` / `FIRECRAWL_MCP_URL` / `CONTEXT_MCP_URL` | official hosted MCP URLs | `https://mcp.parallel.ai/mcp`, `https://mcp.firecrawl.dev/v2/mcp`, `https://mcp.context.dev/mcp` |
+| `PARALLEL_PROXY` / `FIRECRAWL_PROXY` / `CONTEXT_PROXY` | empty | Optional per-provider MCP request proxy; direct by default |
+| `PARALLEL_NUM_RESULTS` / `FIRECRAWL_NUM_RESULTS` / `CONTEXT_NUM_RESULTS` | `8` | Maximum results requested from each provider per search (1–20) |
+| `PARALLEL_TIMEOUT_MS` / `FIRECRAWL_TIMEOUT_MS` / `CONTEXT_TIMEOUT_MS` | `8000` / `10000` / `10000` | Provider search request timeout (ms) |
+| `PARALLEL_MIN_INTERVAL_MS` / `FIRECRAWL_MIN_INTERVAL_MS` / `CONTEXT_MIN_INTERVAL_MS` | `2000` | Minimum interval between calls to the same provider (ms); 429/quota responses cool down for 60s |
+| `RUSTXNG_FETCH_URLS` | 5 direct instances `29486`–`29490` | RustXNG direct instances used by native `read_page`/`scrape_page` (injected by supervisor) |
+| `RUSTXNG_RESEARCH_URL` | `http://127.0.0.1:29491` | RustXNG direct instance used by native `research` (injected by supervisor) |
+| `RESEARCH_TIMEOUT_MS` | `135000` | Service-side timeout waiting for RustXNG research (ms) |
+| `FETCH_TIMEOUT` | `20` | Static, native and MCP fetch request timeout in seconds |
 | `FETCH_PROXY_TIMEOUT` | `2` | Per-proxy static fetch timeout |
-| `FETCH_CONCURRENCY` | `8` | Maximum concurrent fetch requests |
+| `FETCH_CONCURRENCY` | `20` | Maximum concurrent fetch requests (Obscura, RustXNG read/scrape, MCP fetch) |
 | `MAX_FETCH_BYTES` | `5000000` | Maximum static fetch body size |
 | `MAX_TEXT_CHARS` | `20000` | Default Markdown response limit |
 | `RENDER_ENABLED` | `1` | Enable Obscura rendering |
 | `RENDER_TIMEOUT_MS` | `8000` | Independent render timeout (ms) after HTTP content is missing/invalid |
-| `RENDER_CONCURRENCY` | `2` | Number of resident Obscura renderer workers (1–4) |
+| `RENDER_CONCURRENCY` | `20` | Number of resident Obscura renderer workers (1–20) |
 | `SEARCH_CONCURRENCY` | `2` | Max concurrent upstream searches sent to RustXNG (1–5), limiting batch bursts |
 | `SEARCH_MIN_INTERVAL_MS` | `1000` | Minimum gap between upstream search starts (ms), paired with RustXNG host spacing to avoid bans |
 | `MCP_CORS_ORIGINS` | localhost values | Comma-separated allowed CORS origins |
@@ -187,13 +198,14 @@ Search one query or up to `MAX_CONCURRENT_QUERIES=5` queries concurrently (batch
 
 Unified final response (also used as the `done` event payload):
 
-- Always present: `queries`, `requested_filters`, `applied_filters`, `unsupported_filters`, `per_query`, `results`, `page_size`, `has_more`, `total_available`, `engines`, `duplicates`, `diagnostics`, `timings` (`cache_ms`/`rustxng_ms`/`total_ms`), `cache_status`, `stale`, `from_cache`, `warnings`.
+- Always present: `queries`, `requested_filters`, `applied_filters`, `unsupported_filters`, `per_query`, `results`, `page_size`, `has_more`, `total_available`, `engines`, `duplicates`, `diagnostics`, `timings` (`cache_ms`/`rustxng_ms`/`total_ms`), `cache_status`, `stale`, `from_cache`, `warnings`; `mode="research"` additionally includes an optional `research` report field.
 - Each result always contains `query_index`, `rank`, `score`, `title`, `url`, `snippet`, `engine`, `engines`, `published_date` (`YYYY-MM-DD` or `null`). Results are sorted by `(query_index, rank)`; `rank` starts at 1 for each query and scores are only comparable within one query.
 - `per_query[i]` contains `query_index`, `query`, `result_count`, `timings`, `diagnostics`, `warnings`, `cache_status`, `stale` (and optional `error`).
 - `diagnostics.code` is one of `ok`, `no_match`, `filtered_out`, `all_engines_failed`, `rate_limited`, `unsupported_combination`, `empty_query`; it is never `ok` when `results` is empty. `diagnostics.dropped` separately counts `outside_time_range`, `unknown_date`, `duplicate`, `unsupported_filter`, `low_relevance`, `adult`, `ad`; `engines_failed` lists failed engines; `unsupported_filters` explains every unsupported filter.
 - `engines` contains `requested`, `selected`, `succeeded`, `contributed`, and `stats` (`name`, `status` = `ok|timeout|error|rate_limited|skipped`, `ms`, `returned`, `kept`).
 - Optional `max_tokens` applies an approximate token budget to the response results; excess results are trimmed from the end with a warning (diagnostics becomes `filtered_out` if all results are trimmed).
-- Exa downstream: enabled by default through Exa's free keyless hosted MCP (`web_search_exa` at `https://mcp.exa.ai/mcp`), queried concurrently with RustXNG and merged through the normal dedupe/relevance/cache pipeline. Tune count/timeout/interval with `EXA_*` env vars; HTTP 429 enters a 60s cooldown without failing the search.
+- Downstream search providers: keyless hosted MCP providers Exa (`web_search_exa`), Parallel (`web_search`), Firecrawl (`firecrawl_search`) and Context.dev (`search`) are enabled by default as virtual engines `exa`, `parallel`, `firecrawl`, `context` and queried concurrently with RustXNG before unified deduplication, relevance reranking and caching. Each has result count/timeout/min-interval/enabled env vars; 429/quota responses trigger a 60s cooldown and are skipped without affecting other engines. Context.dev keyless search and default-parameter scrape work; some extra scrape options may require OAuth/API key.
+- Search `mode`: default `search` runs the enhanced pipeline above; `mode="research"` calls native RustXNG research (multi-query search + page reads), maps sources into the unified `results` (each with `content`) and returns `queries`, `report`, `llm_used`, `status`, `budget_usage` etc. in the top-level `research` field. `research_depth` (1–3), `research_max_queries` (1–10) and `research_max_sources` (1–50) tune it. Research ignores `categories`/`engines`/`time_range`/`language` with a warning, still applies service safety filtering, and mode/parameters are part of the cache key.
 - Query tips: for hardware/technical questions prefer concise English keywords (e.g. `MI50 amber LED Instinct`, `X99 Q-code b4`) together with `categories=["it"]` or `["general","it"]`; Chinese community questions can use Chinese keywords. `cnbing` and `360search` belong to both `general` and `it`, so `categories=["it"]` includes those Chinese engines plus GitHub/Stack Overflow technical engines.
 - Optional two-stage content enrichment: `content="none"|"highlight"|"full"` (default `none`), `content_chars`, `content_top_k`. `highlight` fetches the top N results (default 5) over static HTTP with readability main-content extraction/cleaning and truncates to `content_chars` (default 800); `full` returns cleaned full-page Markdown for the top N results (default 3, default cap 12000 chars) and only falls back to Obscura rendering when static HTTP content is missing or a JS shell. When enabled each matched `SearchResult` gains an optional `content` field; the default `none` response is unchanged. Content mode/chars/top_k are part of the cache key.
 - Dedupe normalizes URLs (fragment, `www.`, trailing `/`) and arXiv versions (`1707.01378` vs `1707.01378v1`), keeping the highest-scoring result and counting merged entries in `duplicates`.
@@ -218,17 +230,18 @@ MCP `POST /mcp` single `web_search` tool calls always respond with SSE (`event: 
 
 ### `fetch_page`
 
-`fetch_page` / `POST /fetch` accept `url` (string, array, or objects `{url,max_chars,render}`), `max_chars` (default `12000`, global integer/array/per-URL override, clamped 500–50000), `max_tokens` (optional), and `render`.
+`fetch_page` / `POST /fetch` accept `url` (string, array, or objects `{url,max_chars,max_tokens,method,render}`), `max_chars` (default `12000`, global integer/array/per-URL override, clamped 500–50000), `max_tokens` (optional), `method`, and `mode` (alias of method). Supported methods: `auto` (default; static HTTP then Obscura when content is missing/JS-only), `http` (static HTTP only), `obscura` (force resident Obscura rendering; `render=true` is a compatibility alias), `read_page` (native RustXNG readable-text extraction), `scrape_page` (native RustXNG structure-preserving Markdown), and `parallel`/`firecrawl`/`context` (Parallel/Firecrawl/Context.dev MCP page readers). Cache entries are method-specific.
 
 Response is structured JSON:
 
-`{ "results": [ { "url", "status": "ok|error", "http_status", "title", "markdown", "method", "cache_status", "requires_js", "warning", "cached_at", "content_type", "proxy_port", "max_chars", "truncated", "ms", "error_code", "message" } ], "batch_total_ms": 0 }`
+`{ "results": [ { "url", "status": "ok|error", "http_status", "title", "markdown", "method", "cache_status", "requires_js", "warning", "cached_at", "content_type", "proxy_port", "proxy_route", "max_chars", "truncated", "ms", "error_code", "message" } ], "batch_total_ms": 0 }`
 
-- Each URL succeeds or fails independently; failures use `status: "error"`, `error_code`, `message`, `ms`.
+- Each URL succeeds or fails independently; failures use `status: "error"`, `error_code`, `message`, `ms`. `proxy_route` records the actual route: native RustXNG methods report `RustXNG 直连`, MCP methods report `Parallel MCP`/`Firecrawl MCP`/`Context.dev MCP`.
 - `truncated` is a boolean field, not just prose. Optional `max_tokens` (global integer, per-URL array, or object item) applies a strict approximate token budget per URL.
+- `read_page`/`scrape_page` use RustXNG's native page-reading pipeline through five direct no-proxy instances (4 concurrent each, 20 total). RustXNG refuses page reads when proxies are configured (its SSRF destination validation requires direct connections), so these are isolated from the proxied search instance.
 - Before Markdown conversion the fetch pipeline strips `script/style/noscript/nav/header/footer/aside/form/dialog/template/svg/canvas/iframe` chrome to reduce boilerplate noise.
-- URL fetching try HTTP first and only render when valid content is missing (`render_timeout_ms` default `8000`), avoiding 30s blocking waits.
-- Batch fetch runs concurrently (max 10 URLs per request, `FETCH_CONCURRENCY=8` default), returns per-URL `ms` and `batch_total_ms`.
+- `auto` tries HTTP first and only renders when valid content is missing (`render_timeout_ms` default `8000`), avoiding 30s blocking waits; `obscura` uses 20 resident render workers for 20 concurrent renders.
+- Batch fetch runs concurrently (up to 20 URLs per request, `FETCH_CONCURRENCY=20` default across Obscura/scrape/read/MCP methods), returns per-URL `ms` and `batch_total_ms`.
 
 ### `browser`
 
@@ -253,7 +266,7 @@ Action-specific fields can be passed directly (`url`, `ref`, `selector`, `value`
 
 Mutating browser/API requests require a same-origin `Origin` header. The engine endpoint reads RustXNG `/config`, merges the bundled RustXNG engine catalog (178 entries: enabled defaults plus optional disabled engines such as Bing, in the `websearch-core` crate), persists overrides in `searxng-engine-overrides.json`, triggers a supervised RustXNG restart via a marker file, and reports apply status. `deploy/settings.yml` uses a low-QPS, anti-ban configuration:
 
-- Default `general` uses `cnbing`, an XPath-based `360search`, `wikipedia`, `doc catalog` (the new RustXNG 1.4.1 official documentation catalog engine) and Exa; `categories=["it"]` selects `cnbing`, `360search`, `github`, `stack overflow`, `doc catalog` (5, plus Exa); `categories=["science"]` selects `arxiv`, `crossref`, `semantic scholar`, `pubmed` (4); `categories=["packages"]` selects `crates.io`, `npm`, `pypi`, `packagist` (4).
+- Default `general` uses `cnbing`, an XPath-based `360search`, `wikipedia`, `doc catalog` (the new RustXNG 1.4.1 official documentation catalog engine) and the Exa/Parallel/Firecrawl/Context downstream MCP providers; `categories=["it"]` selects `cnbing`, `360search`, `github`, `stack overflow`, `doc catalog` (5, plus the 4 downstream providers); `categories=["science"]` selects `arxiv`, `crossref`, `semantic scholar`, `pubmed` (4); `categories=["packages"]` selects `crates.io`, `npm`, `pypi`, `packagist` (4).
 - Engines blocked/rate-limited by the current egress IP (`duckduckgo`, `brave`, `mojeek`, `yandex`, `qwant`, `quark`) stay enabled but move to the `web` category, so default queries do not repeatedly trigger CAPTCHAs; they are queried only with explicit `categories=["web"]` or `engines=[...]`.
 - Disabled noise: `mdn`, `wiby`, `mwmbl`, Wikipedia entities/any-words, `wikidata`, `wikispecies`, `repology`, `europepmc`, `hex`, `rubygems`, `e-gov laws`, `www.bing.com`. RustXNG 1.4.1 removed the old built-in `baidu`/`sogou`/`360search` engine types, so `360search` is now a custom XPath engine and `baidu`/`sogou` are no longer configured.
 - Anti-ban settings: `search.timeout_limit=3.0`; `ban_time_on_fail=300`, `max_ban_time_on_fail=3600`; `suspended_times` suspend CAPTCHA/Access denied for 7200s, Too many requests for 1800s, Timeout for 300s; `outgoing.host_spacing_ms=1200` with 1800ms for Bing/360/Sogou and 3000ms for sensitive hosts; `outgoing.retries=0` so failed requests are never immediately retried. Service-side `SEARCH_CONCURRENCY=2` caps concurrency and `SEARCH_MIN_INTERVAL_MS=1000` spaces upstream starts; the breaker uses reason-aware cooldowns (CAPTCHA/denied 1 hour+, timeout 180s+, max 6 hours) and respects RustXNG's remaining suspension time.

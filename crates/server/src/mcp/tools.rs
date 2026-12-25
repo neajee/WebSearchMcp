@@ -2,6 +2,7 @@ use crate::mcp::browser::handle_browser_use;
 use crate::state::AppState;
 use serde_json::Value;
 use websearch_core::models::{ContentMode, ContentOptions};
+use websearch_search::SearchModeOptions;
 use std::sync::Arc;
 
 fn parse_string_list(value: Option<&Value>) -> Option<Vec<String>> {
@@ -79,6 +80,7 @@ pub async fn tool_web_search_with_preview(
         .and_then(Value::as_u64)
         .map(|item| item as usize);
     let content = ContentOptions::from_parts(content_mode, content_chars, content_top_k);
+    let mode_options = SearchModeOptions::parse(arguments)?;
     let max_tokens = arguments
         .get("max_tokens")
         .and_then(Value::as_u64)
@@ -86,7 +88,7 @@ pub async fn tool_web_search_with_preview(
     let mut data = if queries.is_empty() {
         state
             .search
-            .web_search_many_with_events(
+            .web_search_many_with_mode_events(
                 Vec::new(),
                 categories,
                 engines,
@@ -94,6 +96,7 @@ pub async fn tool_web_search_with_preview(
                 time_range,
                 language,
                 safesearch,
+                mode_options.clone(),
                 content,
                 events,
             )
@@ -101,15 +104,23 @@ pub async fn tool_web_search_with_preview(
     } else if queries.len() > 1 {
         state
             .search
-            .web_search_many_with_events(
-                queries, categories, engines, pageno, time_range, language, safesearch, content,
+            .web_search_many_with_mode_events(
+                queries,
+                categories,
+                engines,
+                pageno,
+                time_range,
+                language,
+                safesearch,
+                mode_options.clone(),
+                content,
                 events,
             )
             .await
     } else {
         state
             .search
-            .web_search_with_events(
+            .web_search_with_mode_events(
                 &queries[0],
                 categories,
                 engines,
@@ -117,6 +128,7 @@ pub async fn tool_web_search_with_preview(
                 time_range,
                 language,
                 safesearch,
+                mode_options,
                 content,
                 0,
                 events,
@@ -129,6 +141,6 @@ pub async fn tool_web_search_with_preview(
 }
 
 async fn tool_fetch_page(state: &Arc<AppState>, arguments: &Value) -> Result<String, String> {
-    let response = crate::fetch_api::run_fetch_batch(state, arguments).await;
+    let response = crate::fetch_api::run_fetch_batch(state, arguments).await?;
     serde_json::to_string_pretty(&response).map_err(|e| e.to_string())
 }

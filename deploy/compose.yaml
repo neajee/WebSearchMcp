@@ -15,6 +15,7 @@ services:
     environment:
       SEARCH_CACHE_DB: /data/mcp/search.sqlite3
       RENDER_TIMEOUT_MS: ${RENDER_TIMEOUT_MS:-8000}
+      RENDER_CONCURRENCY: ${RENDER_CONCURRENCY:-20}
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:

@@ -36,9 +36,10 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
   const [queryText, setQueryText] = useState('')
   const [timeRange, setTimeRange] = useState('')
   const [language, setLanguage] = useState('zh-CN')
+  const [searchMode, setSearchMode] = useState('search')
   const [url, setUrl] = useState('')
   const [maxChars, setMaxChars] = useState('12000')
-  const [forceRender, setForceRender] = useState(false)
+  const [fetchMethod, setFetchMethod] = useState('auto')
   const [searching, setSearching] = useState(false)
   const [fetching, setFetching] = useState(false)
   const [output, setOutput] = useState<OutputState>(IDLE_OUTPUT)
@@ -63,8 +64,9 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
       const result = await cacheApi.testSearch(
         {
           query: queries,
-          time_range: timeRange || undefined,
-          language: language.trim() || undefined,
+          time_range: searchMode === 'research' ? undefined : timeRange || undefined,
+          language: searchMode === 'research' ? undefined : language.trim() || undefined,
+          mode: searchMode,
         },
         (event, data) => {
           if (event === 'cached') {
@@ -106,7 +108,7 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
       const parsedMaxChars = Number(maxChars)
       const result = await cacheApi.testFetch({
         url: target,
-        render: forceRender || undefined,
+        method: fetchMethod,
         max_chars:
           Number.isFinite(parsedMaxChars) && parsedMaxChars >= 500
             ? Math.min(50000, Math.floor(parsedMaxChars))
@@ -209,7 +211,19 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-3 max-[460px]:grid-cols-1">
+          <div className="grid grid-cols-3 gap-3 max-[560px]:grid-cols-1">
+            <label className="flex min-w-0 flex-col gap-[7px]">
+              <span className={FIELD_LABEL}>搜索模式</span>
+              <select
+                className="select field-control"
+                value={searchMode}
+                onChange={(event) => setSearchMode(event.target.value)}
+                disabled={searching}
+              >
+                <option value="search">search（增强检索）</option>
+                <option value="research">research（深度检索）</option>
+              </select>
+            </label>
             <label className="flex min-w-0 flex-col gap-[7px]">
               <span className={FIELD_LABEL}>时间范围</span>
               <select
@@ -297,34 +311,33 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
             />
           </label>
 
-          <label className="relative inline-flex w-fit cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-fg-2 select-none">
-            <input
-              type="checkbox"
-              className="check-input absolute top-1/2 left-0 size-[18px] -translate-y-1/2 cursor-pointer opacity-0"
-              checked={forceRender}
-              onChange={(event) => setForceRender(event.target.checked)}
-              disabled={fetching}
-            />
-            <span className="checkbox-box" aria-hidden="true">
-              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-                <path
-                  d="M2.5 6.2 5 8.6 9.5 3.6"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+          <label className="flex min-w-0 flex-col gap-[7px]">
+            <span className={FIELD_LABEL}>
+              抓取方式
+              <span className={FIELD_HINT}>原生 RustXNG / Obscura / MCP</span>
             </span>
-            <span>强制使用 Obscura 浏览器渲染</span>
+            <select
+              className="select field-control"
+              value={fetchMethod}
+              onChange={(event) => setFetchMethod(event.target.value)}
+              disabled={fetching}
+            >
+              <option value="auto">auto（HTTP → Obscura 回退）</option>
+              <option value="http">http（仅静态 HTTP）</option>
+              <option value="obscura">obscura（强制浏览器渲染）</option>
+              <option value="read_page">read_page（RustXNG 正文抽取）</option>
+              <option value="scrape_page">scrape_page（RustXNG Markdown）</option>
+              <option value="parallel">parallel（Parallel MCP）</option>
+              <option value="firecrawl">firecrawl（Firecrawl MCP）</option>
+              <option value="context">context（Context.dev MCP）</option>
+            </select>
           </label>
 
           <div className="flex flex-col gap-2.5 border-y border-line py-4">
             {[
-              '自动提取标题与正文，输出结构化 Markdown',
-              'JavaScript 页面自动回退到 Obscura 无头浏览器渲染',
-              '失败时自动轮换代理，并记录耗时与错误类型',
+              '原生 RustXNG read_page / scrape_page、Obscura 与 MCP 抓取可选',
+              'auto 先静态 HTTP，正文不足时自动回退 Obscura 渲染',
+              '单批最多 20 个 URL 并发，按方式独立缓存并记录实际线路',
             ].map((text) => (
               <div className="flex items-start gap-2.5 text-xs leading-[1.55] text-fg-2" key={text}>
                 <Check size={15} className="mt-[3px] shrink-0 text-ok" aria-hidden="true" />
@@ -332,7 +345,7 @@ export function PlaygroundView({ onToast, onMutated }: PlaygroundViewProps) {
               </div>
             ))}
             <div className="mt-1 flex flex-wrap gap-1.5">
-              {['Markdown', 'Obscura 渲染', '最多 12,000 字符', '代理自动轮询'].map((chip) => (
+              {['20 路并发', 'read_page', 'scrape_page', 'Obscura'].map((chip) => (
                 <span className="inline-flex h-6 items-center rounded-md bg-white/[0.055] px-2 font-mono text-[11px] whitespace-nowrap text-fg-3" key={chip}>
                   {chip}
                 </span>

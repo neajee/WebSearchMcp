@@ -334,10 +334,13 @@ fn main() {
     }
     let rustxng_bin = env_value("RUSTXNG_BIN", "/opt/rustxng/rustxng");
     let rustxng_port = env_u16("RUSTXNG_PORT", 29483);
+    let rustxng_fetch_port_base = env_u16("RUSTXNG_FETCH_PORT_BASE", 29486);
+    let rustxng_fetch_instances = env_usize("RUSTXNG_FETCH_INSTANCES", 5).clamp(1, 8);
+    let rustxng_research_port = env_u16("RUSTXNG_RESEARCH_PORT", 29491);
     let obscura_bin = env_value("OBSCURA_BIN", "/opt/obscura/obscura");
     let obscura_port = env_u16("OBSCURA_MCP_PORT", 3000);
     let render_base = env_u16("OBSCURA_RENDER_PORT_BASE", 3100);
-    let render_workers = env_usize("RENDER_CONCURRENCY", 2).clamp(1, 4);
+    let render_workers = env_usize("RENDER_CONCURRENCY", 20).clamp(1, 20);
     let render_nav_ms = env_usize("RENDER_TIMEOUT_MS", 8_000).max(500) as u64;
     let base_config = PathBuf::from(env_value(
         "RUSTXNG_BASE_CONFIG",
@@ -435,6 +438,22 @@ fn main() {
         "no_proxy".to_string(),
         "localhost,127.0.0.1,host.docker.internal".to_string(),
     ));
+    // RustXNG page reads refuse to run with configured proxies because SSRF
+    // destination validation requires direct connections. Dedicated direct
+    // instances handle read_page, scrape_page and research.
+    let direct_rustxng_env: Vec<(String, String)> = [
+        ("HTTP_PROXY", ""),
+        ("HTTPS_PROXY", ""),
+        ("ALL_PROXY", ""),
+        ("http_proxy", ""),
+        ("https_proxy", ""),
+        ("all_proxy", ""),
+        ("NO_PROXY", "localhost,127.0.0.1,host.docker.internal"),
+        ("no_proxy", "localhost,127.0.0.1,host.docker.internal"),
+    ]
+    .iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
 
     let rustxng_command = || -> Vec<String> {
         vec![
@@ -482,6 +501,44 @@ fn main() {
                 let _ = wait_for_engines(rustxng_port, &overrides_path, Duration::from_secs(15));
             }
         }
+    }
+
+    let direct_rustxng_command = |port: u16| -> Vec<String> {
+        vec![
+            rustxng_bin.clone(),
+            "--config".to_string(),
+            generated_config.to_string_lossy().to_string(),
+            "--bind".to_string(),
+            "127.0.0.1".to_string(),
+            "--port".to_string(),
+            port.to_string(),
+        ]
+    };
+    let fetch_ports: Vec<u16> = (0..rustxng_fetch_instances)
+        .map(|index| rustxng_fetch_port_base.saturating_add(index as u16))
+        .collect();
+    let mut rustxng_fetch: Vec<(u16, Service)> = Vec::new();
+    for port in &fetch_ports {
+        let service = Service::spawn(
+            &format!("rustxng-fetch-{}", port),
+            direct_rustxng_command(*port),
+            direct_rustxng_env.clone(),
+            None,
+        );
+        rustxng_fetch.push((*port, service));
+    }
+    let mut rustxng_research = Service::spawn(
+        "rustxng-research",
+        direct_rustxng_command(rustxng_research_port),
+        direct_rustxng_env.clone(),
+        None,
+    );
+    for port in fetch_ports
+        .iter()
+        .copied()
+        .chain(std::iter::once(rustxng_research_port))
+    {
+        let _ = wait_port(port, Duration::from_secs(8));
     }
 
     let proxies = if proxy_core_active {
@@ -568,6 +625,18 @@ fn main() {
         format!("http://127.0.0.1:{}", rustxng_port),
     ));
     mcp_env.push((
+        "RUSTXNG_FETCH_URLS".to_string(),
+        fetch_ports
+            .iter()
+            .map(|port| format!("http://127.0.0.1:{}", port))
+            .collect::<Vec<_>>()
+            .join(","),
+    ));
+    mcp_env.push((
+        "RUSTXNG_RESEARCH_URL".to_string(),
+        format!("http://127.0.0.1:{}", rustxng_research_port),
+    ));
+    mcp_env.push((
         "OBSCURA_MCP_URL".to_string(),
         format!("http://127.0.0.1:{}/mcp", obscura_port),
     ));
@@ -638,6 +707,29 @@ fn main() {
             eprintln!("[supervisor] rustxng exited; restarting");
             rustxng = Service::spawn("rustxng", rustxng_command(), rustxng_env.clone(), None);
         }
+        for (port, service) in rustxng_fetch.iter_mut() {
+            if service.exited() {
+                eprintln!(
+                    "[supervisor] rustxng fetch instance on port {} exited; restarting",
+                    port
+                );
+                *service = Service::spawn(
+                    &format!("rustxng-fetch-{}", port),
+                    direct_rustxng_command(*port),
+                    direct_rustxng_env.clone(),
+                    None,
+                );
+            }
+        }
+        if rustxng_research.exited() {
+            eprintln!("[supervisor] rustxng research instance exited; restarting");
+            rustxng_research = Service::spawn(
+                "rustxng-research",
+                direct_rustxng_command(rustxng_research_port),
+                direct_rustxng_env.clone(),
+                None,
+            );
+        }
         if browser.exited() {
             eprintln!("[supervisor] obscura browser exited; restarting");
             browser = Service::spawn(
@@ -669,6 +761,10 @@ fn main() {
             let _ = fs::remove_file(&restart_request);
             set_engine_status(&engine_status, "restarting", None);
             rustxng.stop();
+            for (_, service) in rustxng_fetch.iter_mut() {
+                service.stop();
+            }
+            rustxng_research.stop();
             prepare_rustxng_config(&base_config, &generated_config, &overrides_path);
             rustxng = Service::spawn("rustxng", rustxng_command(), rustxng_env.clone(), None);
             if wait_for_engines(rustxng_port, &overrides_path, Duration::from_secs(45)) {
@@ -680,12 +776,32 @@ fn main() {
                     Some("RustXNG did not apply the engine configuration in time"),
                 );
             }
+            for (port, service) in rustxng_fetch.iter_mut() {
+                *service = Service::spawn(
+                    &format!("rustxng-fetch-{}", port),
+                    direct_rustxng_command(*port),
+                    direct_rustxng_env.clone(),
+                    None,
+                );
+                let _ = wait_port(*port, Duration::from_secs(8));
+            }
+            rustxng_research = Service::spawn(
+                "rustxng-research",
+                direct_rustxng_command(rustxng_research_port),
+                direct_rustxng_env.clone(),
+                None,
+            );
+            let _ = wait_port(rustxng_research_port, Duration::from_secs(8));
         }
         thread::sleep(Duration::from_millis(500));
     }
 
     mcp.stop();
     rustxng.stop();
+    for (_, service) in rustxng_fetch.iter_mut() {
+        service.stop();
+    }
+    rustxng_research.stop();
     browser.stop();
     if let Some(mut service) = proxy_core_service.take() {
         service.stop();

@@ -689,6 +689,12 @@ fn engine_weight(item: &SearchResult) -> f64 {
             1.50
         } else if name == "exa" {
             1.35
+        } else if name == "parallel" {
+            1.30
+        } else if name == "firecrawl" {
+            1.25
+        } else if name == "context" {
+            1.20
         } else if name == "360search" {
             1.30
         } else if matches!(name.as_str(), "duckduckgo" | "brave" | "mojeek") {

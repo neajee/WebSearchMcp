@@ -152,9 +152,10 @@ pub async fn refresh_cache(
                 .filter_map(|item| item.as_str().map(str::to_string))
                 .collect::<Vec<_>>()
         });
+    let mode_options = websearch_search::SearchModeOptions::parse(&filters).unwrap_or_default();
     let result = state
         .search
-        .web_search(
+        .web_search_with_mode(
             &item.entry.query,
             categories,
             engines,
@@ -171,6 +172,7 @@ pub async fn refresh_cache(
                 .get("safesearch")
                 .and_then(Value::as_i64)
                 .unwrap_or(0),
+            mode_options,
         )
         .await;
     json_no_store(result)

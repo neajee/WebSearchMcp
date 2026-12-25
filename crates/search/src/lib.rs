@@ -2,6 +2,7 @@ pub mod breaker;
 pub mod content;
 pub mod engine_meta;
 pub mod exa;
+pub mod providers;
 pub mod quality;
 pub mod rustxng;
 
@@ -38,9 +39,106 @@ const MAX_RESULTS_WINDOW: usize = 200;
 const MAX_MERGED_RESULTS: usize = PAGE_SIZE * 2;
 /// Bump when ranking/relevance or engine defaults change so older cached
 /// payloads are ignored instead of served with obsolete quality.
-const CACHE_QUALITY_VERSION: u64 = 7;
+const CACHE_QUALITY_VERSION: u64 = 9;
 
 pub type EventSender = UnboundedSender<(String, Value)>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SearchMode {
+    #[default]
+    Search,
+    Research,
+}
+
+impl SearchMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "search" | "default" => Some(Self::Search),
+            "research" | "deep" => Some(Self::Research),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Search => "search",
+            Self::Research => "research",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SearchModeOptions {
+    pub mode: SearchMode,
+    pub research_depth: Option<u8>,
+    pub research_max_queries: Option<usize>,
+    pub research_max_sources: Option<usize>,
+}
+
+impl SearchModeOptions {
+    pub fn parse(arguments: &Value) -> Result<Self, String> {
+        let mode_text = arguments
+            .get("mode")
+            .or_else(|| arguments.get("search_mode"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let mode = match mode_text {
+            Some(text) => SearchMode::parse(text)
+                .ok_or_else(|| "mode must be one of search, research".to_string())?,
+            None => SearchMode::Search,
+        };
+        let research_depth = optional_u8(arguments.get("research_depth"), "research_depth", 1, 3)?;
+        let research_max_queries =
+            optional_usize(arguments.get("research_max_queries"), "research_max_queries", 1, 10)?;
+        let research_max_sources =
+            optional_usize(arguments.get("research_max_sources"), "research_max_sources", 1, 50)?;
+        Ok(Self {
+            mode,
+            research_depth,
+            research_max_queries,
+            research_max_sources,
+        })
+    }
+}
+
+fn optional_u8(value: Option<&Value>, name: &str, min: u64, max: u64) -> Result<Option<u8>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{name} must be an integer between {min} and {max}"))?;
+    if number == 0 {
+        return Ok(None);
+    }
+    if !(min..=max).contains(&number) {
+        return Err(format!("{name} must be between {min} and {max}"));
+    }
+    Ok(Some(number as u8))
+}
+
+fn optional_usize(value: Option<&Value>, name: &str, min: u64, max: u64) -> Result<Option<usize>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{name} must be an integer between {min} and {max}"))?;
+    if number == 0 {
+        return Ok(None);
+    }
+    if !(min..=max).contains(&number) {
+        return Err(format!("{name} must be between {min} and {max}"));
+    }
+    Ok(Some(number as usize))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct SearchTimings {
@@ -82,6 +180,8 @@ pub struct SearchResponse {
     pub cache_status: String,
     pub stale: bool,
     pub from_cache: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research: Option<Value>,
     pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -97,7 +197,7 @@ pub struct SearchService {
     pub upstream_semaphore: Arc<tokio::sync::Semaphore>,
     pub upstream_spacing: Arc<tokio::sync::Mutex<tokio::time::Instant>>,
     pub search_min_interval_ms: u64,
-    pub exa: exa::ExaClient,
+    pub providers: Vec<providers::SearchProvider>,
 }
 
 fn value_string(value: &Option<String>) -> Option<String> {
@@ -117,6 +217,7 @@ fn filters_json(
     language: &Option<String>,
     safesearch: i64,
     content: ContentOptions,
+    mode_options: &SearchModeOptions,
 ) -> Value {
     let mut value = requested_filters_json(categories, engines, language, time_range, safesearch);
     if let Some(map) = value.as_object_mut() {
@@ -127,6 +228,19 @@ fn filters_json(
         );
         map.insert("content_chars".to_string(), json!(content.content_chars));
         map.insert("content_top_k".to_string(), json!(content.top_k));
+        map.insert("mode".to_string(), json!(mode_options.mode.as_str()));
+        map.insert(
+            "research_depth".to_string(),
+            json!(mode_options.research_depth.unwrap_or(0)),
+        );
+        map.insert(
+            "research_max_queries".to_string(),
+            json!(mode_options.research_max_queries.unwrap_or(0)),
+        );
+        map.insert(
+            "research_max_sources".to_string(),
+            json!(mode_options.research_max_sources.unwrap_or(0)),
+        );
     }
     value
 }
@@ -186,6 +300,20 @@ fn filters_match(row_filters: &Value, filters: &Value) -> bool {
             .get("content_top_k")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+    let mode_match = row_filters
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("search")
+        == filters
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("search");
+    let research_match = ["research_depth", "research_max_queries", "research_max_sources"]
+        .iter()
+        .all(|key| {
+            row_filters.get(*key).and_then(Value::as_u64).unwrap_or(0)
+                == filters.get(*key).and_then(Value::as_u64).unwrap_or(0)
+        });
     categories_match
         && engines_match
         && language_match
@@ -195,6 +323,8 @@ fn filters_match(row_filters: &Value, filters: &Value) -> bool {
         && content_match
         && content_chars_match
         && content_top_k_match
+        && mode_match
+        && research_match
 }
 
 fn ttl_hours(
@@ -866,6 +996,7 @@ impl SearchService {
             cache_status: "miss".to_string(),
             stale: false,
             from_cache: false,
+            research: None,
             warnings,
             error: None,
         }
@@ -917,6 +1048,354 @@ impl SearchService {
     }
 
     #[allow(clippy::too_many_arguments)]
+    async fn research_search_with_events(
+        &self,
+        query: &str,
+        mode_options: &SearchModeOptions,
+        categories: &Option<Vec<String>>,
+        engines: &Option<Vec<String>>,
+        pageno: i64,
+        time_range: &Option<String>,
+        language: &Option<String>,
+        safesearch: i64,
+        query_index: usize,
+        events: &Option<EventSender>,
+        started: Instant,
+        cache_ms: u64,
+        key: String,
+        requested_filters: Value,
+        filters: Value,
+    ) -> Value {
+        let engine_name = "rustxng-research".to_string();
+        emit_plan(events, query_index, std::slice::from_ref(&engine_name), &[]);
+        let mut warnings = Vec::new();
+        if categories.as_ref().is_some_and(|items| !items.is_empty())
+            || engines.as_ref().is_some_and(|items| !items.is_empty())
+        {
+            warnings.push(
+                "mode=research ignores categories/engines filters; RustXNG plans its own searches."
+                    .to_string(),
+            );
+        }
+        if time_range.as_ref().is_some_and(|value| !value.trim().is_empty())
+            || language.as_ref().is_some_and(|value| !value.trim().is_empty())
+        {
+            warnings.push(
+                "mode=research ignores time_range/language filters; RustXNG uses its configured defaults."
+                    .to_string(),
+            );
+        }
+        let native_options = websearch_fetch::NativeResearchOptions {
+            depth: mode_options.research_depth,
+            max_queries: mode_options.research_max_queries,
+            max_sources: mode_options.research_max_sources,
+        };
+        let upstream_started = Instant::now();
+        let result = {
+            let _permit = self.upstream_semaphore.acquire().await.ok();
+            self.fetch.rustxng_research(query, &native_options).await
+        };
+        let upstream_ms = upstream_started.elapsed().as_millis() as u64;
+        match result {
+            Ok(report) => {
+                let raw_sources: Vec<Value> = report
+                    .get("sources")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let raw_count = raw_sources.len();
+                let mut results = Vec::with_capacity(raw_count);
+                for (index, source) in raw_sources.iter().enumerate() {
+                    let Some(url) = source
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    else {
+                        continue;
+                    };
+                    let content = source
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let title = source
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let snippet: String = content
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(500)
+                        .collect();
+                    let published = source
+                        .get("published")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    results.push(SearchResult {
+                        title: if title.is_empty() {
+                            url.to_string()
+                        } else {
+                            title.to_string()
+                        },
+                        url: url.to_string(),
+                        snippet,
+                        engine: Some(engine_name.clone()),
+                        engines: vec![engine_name.clone()],
+                        score: None,
+                        published_date: published,
+                        query_index,
+                        rank: index + 1,
+                        content: if content.is_empty() {
+                            None
+                        } else {
+                            Some(content)
+                        },
+                    });
+                }
+                let blocked = filter_blocked_content(results, safesearch);
+                let dropped = DroppedCounts {
+                    adult: blocked.dropped_adult,
+                    ad: blocked.dropped_ad,
+                    ..Default::default()
+                };
+                if blocked.dropped_adult > 0 {
+                    warnings.push(format!(
+                        "Safety filter removed {} adult/porn or spam source(s).",
+                        blocked.dropped_adult
+                    ));
+                }
+                if blocked.dropped_ad > 0 {
+                    warnings.push(format!(
+                        "Safety filter removed {} advertising source(s).",
+                        blocked.dropped_ad
+                    ));
+                }
+                let mut results = blocked.results;
+                let total = results.len();
+                for (index, item) in results.iter_mut().enumerate() {
+                    item.query_index = query_index;
+                    item.rank = index + 1;
+                }
+                if let Some(reason) = report.get("stop_reason").and_then(Value::as_str) {
+                    warnings.push(format!("Research stopped early: {reason}."));
+                }
+                if report
+                    .get("truncated")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    warnings.push("Research output was truncated by its budget.".to_string());
+                }
+                if results.is_empty() {
+                    warnings.push("Research returned no sources.".to_string());
+                }
+                let sub_queries = report
+                    .get("queries")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(1);
+                let mut research_meta = report.clone();
+                if let Some(obj) = research_meta.as_object_mut() {
+                    obj.remove("sources");
+                }
+                let diagnostics = Diagnostics {
+                    code: if results.is_empty() {
+                        "no_match".to_string()
+                    } else {
+                        "ok".to_string()
+                    },
+                    explanation: format!(
+                        "Research gathered {total} source(s) across {sub_queries} sub-query(ies)."
+                    ),
+                    dropped,
+                    engines_failed: Vec::new(),
+                    unsupported_filters: BTreeMap::new(),
+                };
+                let engines = EnginesSummary {
+                    requested: Vec::new(),
+                    selected: vec![engine_name.clone()],
+                    succeeded: vec![engine_name.clone()],
+                    contributed: if results.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![engine_name.clone()]
+                    },
+                    stats: vec![EngineStat {
+                        name: engine_name.clone(),
+                        status: "ok".to_string(),
+                        ms: upstream_ms,
+                        returned: raw_count,
+                        kept: results.len(),
+                    }],
+                };
+                let timings = SearchTimings {
+                    cache_ms,
+                    rustxng_ms: upstream_ms,
+                    total_ms: started.elapsed().as_millis() as u64,
+                };
+                let response = SearchResponse {
+                    query: query.to_string(),
+                    queries: vec![query.to_string()],
+                    requested_filters,
+                    applied_filters: json!({"pageno": pageno.max(1), "mode": "research"}),
+                    unsupported_filters: Vec::new(),
+                    per_query: vec![PerQueryResult {
+                        query_index,
+                        query: query.to_string(),
+                        result_count: results.len(),
+                        timings: timings.clone(),
+                        diagnostics: diagnostics.clone(),
+                        warnings: warnings.clone(),
+                        cache_status: "miss".to_string(),
+                        stale: false,
+                        error: None,
+                    }],
+                    results,
+                    page_size: PAGE_SIZE,
+                    has_more: false,
+                    total_available: total,
+                    engines: engines.clone(),
+                    duplicates: 0,
+                    diagnostics: diagnostics.clone(),
+                    timings,
+                    cache_status: "miss".to_string(),
+                    stale: false,
+                    from_cache: false,
+                    research: Some(research_meta),
+                    warnings: warnings.clone(),
+                    error: None,
+                };
+                emit_engine_events(events, query_index, &engines);
+                if response.total_available > 0 {
+                    let settings = self.settings.snapshot();
+                    let hours = settings.ttl_hours.default.max(1);
+                    let now = Utc::now();
+                    let expires = now + Duration::hours(hours as i64);
+                    let mut cache_payload = serde_json::to_value(&response).unwrap_or(Value::Null);
+                    if let Value::Object(map) = &mut cache_payload {
+                        map.insert(
+                            "cache_status".to_string(),
+                            Value::String("miss".to_string()),
+                        );
+                        map.insert(
+                            "cache_quality_version".to_string(),
+                            Value::Number(CACHE_QUALITY_VERSION.into()),
+                        );
+                    }
+                    let row = CacheEntryRow {
+                        cache_key: key,
+                        query: query.to_string(),
+                        filters,
+                        payload: cache_payload,
+                        cached_at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
+                        expires_at: expires.to_rfc3339_opts(SecondsFormat::Millis, true),
+                        pinned: false,
+                        ttl_seconds: Some((hours * 3600) as i64),
+                        exact_hits: 0,
+                        similar_hits: 0,
+                        last_hit_at: None,
+                        last_hit_type: None,
+                    };
+                    let _ = self.db.store_cache(&row).await;
+                }
+                let _ = self.db.record_cache_miss(query, "no_cache", &[]).await;
+                self.logger.log(
+                    "INFO",
+                    "web_search_mcp.search",
+                    "research search completed",
+                    Some("search.research_completed"),
+                    json!({"returned": response.results.len(), "upstream_ms": upstream_ms}),
+                );
+                serde_json::to_value(response).unwrap_or(Value::Null)
+            }
+            Err(error) => {
+                let lower = error.to_lowercase();
+                let rate_limited = lower.contains("429")
+                    || lower.contains("too many")
+                    || lower.contains("rate limit");
+                let status = if rate_limited {
+                    "rate_limited"
+                } else {
+                    "error"
+                };
+                let engines = error_engines_summary(
+                    &[],
+                    std::slice::from_ref(&engine_name),
+                    &[],
+                    status,
+                    upstream_ms,
+                );
+                let dropped = DroppedCounts::default();
+                let diagnostics = Diagnostics {
+                    code: if rate_limited {
+                        "rate_limited".to_string()
+                    } else {
+                        "all_engines_failed".to_string()
+                    },
+                    explanation: format!("RustXNG research failed: {error}"),
+                    dropped: dropped.clone(),
+                    engines_failed: vec![engine_name.clone()],
+                    unsupported_filters: BTreeMap::new(),
+                };
+                warnings.push(format!("RustXNG research failed: {error}"));
+                let timings = SearchTimings {
+                    cache_ms,
+                    rustxng_ms: upstream_ms,
+                    total_ms: started.elapsed().as_millis() as u64,
+                };
+                let response = SearchResponse {
+                    query: query.to_string(),
+                    queries: vec![query.to_string()],
+                    requested_filters,
+                    applied_filters: json!({"pageno": pageno.max(1), "mode": "research"}),
+                    unsupported_filters: Vec::new(),
+                    per_query: vec![PerQueryResult {
+                        query_index,
+                        query: query.to_string(),
+                        result_count: 0,
+                        timings: timings.clone(),
+                        diagnostics: diagnostics.clone(),
+                        warnings: warnings.clone(),
+                        cache_status: "miss".to_string(),
+                        stale: false,
+                        error: Some(error.clone()),
+                    }],
+                    results: Vec::new(),
+                    page_size: PAGE_SIZE,
+                    has_more: false,
+                    total_available: 0,
+                    engines: engines.clone(),
+                    duplicates: 0,
+                    diagnostics: diagnostics.clone(),
+                    timings,
+                    cache_status: "miss".to_string(),
+                    stale: false,
+                    from_cache: false,
+                    research: None,
+                    warnings,
+                    error: Some(error),
+                };
+                emit_engine_events(events, query_index, &engines);
+                emit_event(
+                    events,
+                    "error",
+                    json!({"code": diagnostics.code, "message": diagnostics.explanation}),
+                );
+                let _ = self
+                    .db
+                    .record_cache_miss(query, "research_error", &["upstream".to_string()])
+                    .await;
+                serde_json::to_value(response).unwrap_or(Value::Null)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn web_search(
         &self,
         query: &str,
@@ -944,6 +1423,35 @@ impl SearchService {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub async fn web_search_with_mode(
+        &self,
+        query: &str,
+        categories: Option<Vec<String>>,
+        engines: Option<Vec<String>>,
+        pageno: i64,
+        time_range: Option<String>,
+        language: Option<String>,
+        safesearch: i64,
+        mode_options: SearchModeOptions,
+    ) -> Value {
+        self.web_search_with_mode_events(
+            query,
+            categories,
+            engines,
+            pageno,
+            time_range,
+            language,
+            safesearch,
+            mode_options,
+            ContentOptions::default(),
+            0,
+            None,
+            true,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn web_search_with_events(
         &self,
         query: &str,
@@ -958,11 +1466,58 @@ impl SearchService {
         events: Option<EventSender>,
         emit_start: bool,
     ) -> Value {
+        self.web_search_with_mode_events(
+            query,
+            categories,
+            engines,
+            pageno,
+            time_range,
+            language,
+            safesearch,
+            SearchModeOptions::default(),
+            content,
+            query_index,
+            events,
+            emit_start,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn web_search_with_mode_events(
+        &self,
+        query: &str,
+        categories: Option<Vec<String>>,
+        engines: Option<Vec<String>>,
+        pageno: i64,
+        time_range: Option<String>,
+        language: Option<String>,
+        safesearch: i64,
+        mode_options: SearchModeOptions,
+        content: ContentOptions,
+        query_index: usize,
+        events: Option<EventSender>,
+        emit_start: bool,
+    ) -> Value {
         let started = Instant::now();
         let trimmed = query.trim();
         let pageno = pageno.clamp(1, 1000);
-        let requested_filters =
+        let mut requested_filters =
             requested_filters_json(&categories, &engines, &language, &time_range, safesearch);
+        if mode_options.mode == SearchMode::Research {
+            if let Some(map) = requested_filters.as_object_mut() {
+                map.insert("mode".to_string(), json!("research"));
+                if let Some(depth) = mode_options.research_depth {
+                    map.insert("research_depth".to_string(), json!(depth));
+                }
+                if let Some(max_queries) = mode_options.research_max_queries {
+                    map.insert("research_max_queries".to_string(), json!(max_queries));
+                }
+                if let Some(max_sources) = mode_options.research_max_sources {
+                    map.insert("research_max_sources".to_string(), json!(max_sources));
+                }
+            }
+        }
         let filters = filters_json(
             &categories,
             &engines,
@@ -971,6 +1526,7 @@ impl SearchService {
             &language,
             safesearch,
             content,
+            &mode_options,
         );
         if emit_start {
             emit_event(&events, "start", json!({"queries": [trimmed]}));
@@ -1031,6 +1587,28 @@ impl SearchService {
             }
         }
 
+        if mode_options.mode == SearchMode::Research {
+            return self
+                .research_search_with_events(
+                    trimmed,
+                    &mode_options,
+                    &categories,
+                    &engines,
+                    pageno,
+                    &time_range,
+                    &language,
+                    safesearch,
+                    query_index,
+                    &events,
+                    started,
+                    cache_started.elapsed().as_millis() as u64,
+                    key,
+                    requested_filters,
+                    filters,
+                )
+                .await;
+        }
+
         let settings_snapshot = self.settings.snapshot();
         let query_tokens = tokens(&normalized);
         let mut best_similar: Option<(f64, CacheEntryRow)> = None;
@@ -1088,26 +1666,33 @@ impl SearchService {
             Ok(config) => EngineCatalog::from_config(&config),
             Err(_) => EngineCatalog::default(),
         };
-        if self.exa.enabled()
-            && !catalog
+        let provider_names: Vec<String> = self
+            .providers
+            .iter()
+            .filter(|provider| provider.enabled())
+            .map(|provider| provider.name().to_string())
+            .collect();
+        for name in &provider_names {
+            if !catalog
                 .engines
                 .iter()
-                .any(|engine| engine.name.eq_ignore_ascii_case("exa"))
-        {
-            catalog.engines.push(engine_meta::EngineMeta {
-                name: "exa".to_string(),
-                enabled: true,
-                categories: vec![
-                    "general".to_string(),
-                    "web".to_string(),
-                    "it".to_string(),
-                    "science".to_string(),
-                ],
-                paging: false,
-                language_support: true,
-                time_range_support: false,
-                safesearch: false,
-            });
+                .any(|engine| engine.name.eq_ignore_ascii_case(name))
+            {
+                catalog.engines.push(engine_meta::EngineMeta {
+                    name: name.clone(),
+                    enabled: true,
+                    categories: vec![
+                        "general".to_string(),
+                        "web".to_string(),
+                        "it".to_string(),
+                        "science".to_string(),
+                    ],
+                    paging: false,
+                    language_support: true,
+                    time_range_support: false,
+                    safesearch: false,
+                });
+            }
         }
         let analysis = analyze_filters(
             &catalog,
@@ -1177,6 +1762,7 @@ impl SearchService {
                 cache_status: "miss".to_string(),
                 stale: false,
                 from_cache: false,
+                research: None,
                 warnings: analysis.warnings.clone(),
                 error: Some(error.clone()),
             };
@@ -1193,21 +1779,34 @@ impl SearchService {
         }
 
         let selected_engines = analysis.selected_engines.clone();
+        let enabled_provider_names: HashSet<String> =
+            provider_names.iter().map(|name| name.to_lowercase()).collect();
         let rustxng_base: Vec<String> = selected_engines
             .iter()
-            .filter(|engine| engine.as_str() != "exa")
+            .filter(|engine| !enabled_provider_names.contains(&engine.to_lowercase()))
             .cloned()
             .collect();
-        let exa_selected = selected_engines.iter().any(|engine| engine == "exa");
         let (allowed_rust, skipped_rust) = self.rustxng.filter_engines(&rustxng_base);
-        let (allowed_exa, skipped_exa) = if exa_selected {
-            self.rustxng.filter_engines(&["exa".to_string()])
-        } else {
-            (Vec::new(), Vec::new())
-        };
         let mut skipped_engines = skipped_rust;
-        skipped_engines.extend(skipped_exa.iter().cloned());
-        let exa_allowed = allowed_exa.iter().any(|engine| engine == "exa");
+        let mut active_providers: Vec<providers::SearchProvider> = Vec::new();
+        for provider in &self.providers {
+            let name = provider.name();
+            if !provider.enabled()
+                || !selected_engines
+                    .iter()
+                    .any(|engine| engine.eq_ignore_ascii_case(name))
+            {
+                continue;
+            }
+            let (allowed, skipped) = self.rustxng.filter_engines(&[name.to_string()]);
+            skipped_engines.extend(skipped);
+            if allowed
+                .iter()
+                .any(|engine| engine.eq_ignore_ascii_case(name))
+            {
+                active_providers.push(provider.clone());
+            }
+        }
         let effective_engines = allowed_rust;
         let run_rustxng = !rustxng_base.is_empty() && !effective_engines.is_empty();
         let mut breaker_warnings = Vec::new();
@@ -1217,7 +1816,7 @@ impl SearchService {
                 skipped_engines.join(", ")
             ));
         }
-        if !run_rustxng && !exa_allowed && !selected_engines.is_empty() {
+        if !run_rustxng && active_providers.is_empty() && !selected_engines.is_empty() {
             let message = format!(
                 "All selected engines are cooling down after recent failures: {}",
                 skipped_engines.join(", ")
@@ -1281,6 +1880,7 @@ impl SearchService {
                 cache_status: "miss".to_string(),
                 stale: false,
                 from_cache: false,
+                research: None,
                 warnings: response_warnings,
                 error: Some(diagnostics.explanation.clone()),
             };
@@ -1332,44 +1932,53 @@ impl SearchService {
                 )
                 .await
         };
-        let exa_future = async {
-            if !exa_allowed {
-                return None;
-            }
-            let started = Instant::now();
-            let result = self.exa.search(trimmed, fetch_limit).await;
-            Some((result, started.elapsed().as_millis() as i64))
+        let provider_future = async {
+            let futures = active_providers.iter().map(|provider| {
+                let provider = provider.clone();
+                let query = trimmed.to_string();
+                async move {
+                    let started = Instant::now();
+                    let result = provider.search(&query, fetch_limit).await;
+                    let elapsed = started.elapsed().as_millis() as i64;
+                    (provider.name().to_string(), elapsed, result)
+                }
+            });
+            join_all(futures).await
         };
-        let (mut upstream, exa_outcome) = tokio::join!(rust_future, exa_future);
+        let (mut upstream, provider_outcomes) = tokio::join!(rust_future, provider_future);
         let upstream_ms = upstream_started.elapsed().as_millis() as u64;
 
-        let mut exa_results = Vec::new();
-        let mut exa_error: Option<String> = None;
-        let mut exa_ok = false;
-        if let Some((result, exa_ms)) = exa_outcome {
+        let mut provider_results = Vec::new();
+        let mut provider_errors: Vec<(String, String)> = Vec::new();
+        let mut provider_ok_names: Vec<String> = Vec::new();
+        for (name, provider_ms, result) in provider_outcomes {
             match result {
                 Ok(items) => {
-                    exa_ok = true;
+                    provider_ok_names.push(name.clone());
                     self.db
-                        .record_engine_call("exa", true, exa_ms, false, None)
+                        .record_engine_call(&name, true, provider_ms, false, None)
                         .await;
-                    exa_results = items;
+                    provider_results.extend(items);
                 }
                 Err(error) => {
                     self.db
-                        .record_engine_call("exa", false, exa_ms, false, Some(&error))
+                        .record_engine_call(&name, false, provider_ms, false, Some(&error))
                         .await;
                     self.logger.log(
                         "WARNING",
                         "web_search_mcp.search",
-                        "exa search failed",
-                        Some("search.exa_failed"),
-                        json!({"error": error.chars().take(300).collect::<String>()}),
+                        "downstream search provider failed",
+                        Some("search.provider_failed"),
+                        json!({
+                            "provider": name,
+                            "error": error.chars().take(300).collect::<String>()
+                        }),
                     );
-                    exa_error = Some(error);
+                    provider_errors.push((name, error));
                 }
             }
         }
+        let any_provider_ok = !provider_ok_names.is_empty();
 
         let mut warnings = analysis.warnings.clone();
         warnings.extend(breaker_warnings);
@@ -1377,7 +1986,7 @@ impl SearchService {
 
         let mut rustxng_pre_failed = false;
         let mut rustxng_pre_error: Option<String> = None;
-        if upstream.is_err() && exa_ok {
+        if upstream.is_err() && any_provider_ok {
             let error = upstream.err().unwrap_or_default();
             self.db
                 .record_engine_call("rustxng", false, upstream_ms as i64, false, Some(&error))
@@ -1385,12 +1994,17 @@ impl SearchService {
             self.logger.log(
                 "WARNING",
                 "web_search_mcp.search",
-                "rustxng search failed; exa fallback used",
+                "rustxng search failed; downstream MCP fallback used",
                 Some("search.upstream_failed"),
                 json!({"error_type": "RustXngError"}),
             );
             let mut fallback = RustXngSearch::default();
-            fallback.results = std::mem::take(&mut exa_results);
+            fallback.results = std::mem::take(&mut provider_results);
+            for (name, message) in &provider_errors {
+                fallback
+                    .unresponsive_engines
+                    .push((name.clone(), message.clone()));
+            }
             for engine in &rustxng_base {
                 if skipped_engines
                     .iter()
@@ -1408,7 +2022,7 @@ impl SearchService {
         }
         if let Some(error) = &rustxng_pre_error {
             warnings.push(format!(
-                "RustXNG search failed; returning Exa results only: {error}"
+                "RustXNG search failed; returning downstream MCP results only: {error}"
             ));
         }
 
@@ -1418,16 +2032,19 @@ impl SearchService {
                     self.db
                         .record_engine_call("rustxng", true, upstream_ms as i64, false, None)
                         .await;
-                }
-                if !exa_results.is_empty() {
-                    result.results.extend(exa_results);
-                }
-                if let Some(error) = exa_error {
-                    result.unresponsive_engines.push(("exa".to_string(), error));
+                    if !provider_results.is_empty() {
+                        result.results.extend(provider_results);
+                    }
+                    for (name, error) in provider_errors {
+                        result.unresponsive_engines.push((name, error));
+                    }
                 }
                 result
             }
             Err(error) => {
+                for (name, message) in &provider_errors {
+                    warnings.push(format!("{name} search failed: {message}"));
+                }
                 self.db
                     .record_engine_call("rustxng", false, upstream_ms as i64, false, Some(&error))
                     .await;
@@ -1607,6 +2224,7 @@ impl SearchService {
                     cache_status: "miss".to_string(),
                     stale: false,
                     from_cache: false,
+                    research: None,
                     warnings,
                     error: Some(message),
                 };
@@ -1707,8 +2325,8 @@ impl SearchService {
             }
         }
         let mut fresh_used_engines = used_engines_from(&cleaned);
-        if exa_ok {
-            fresh_used_engines.push("exa".to_string());
+        if !provider_ok_names.is_empty() {
+            fresh_used_engines.extend(provider_ok_names.iter().cloned());
             fresh_used_engines.sort();
             fresh_used_engines.dedup();
         }
@@ -1852,6 +2470,7 @@ impl SearchService {
             cache_status: response_cache_status.to_string(),
             stale: false,
             from_cache: false,
+            research: None,
             warnings: warnings.clone(),
             error: None,
         };
@@ -1950,6 +2569,35 @@ impl SearchService {
         content: ContentOptions,
         events: Option<EventSender>,
     ) -> Value {
+        self.web_search_many_with_mode_events(
+            queries,
+            categories,
+            engines,
+            pageno,
+            time_range,
+            language,
+            safesearch,
+            SearchModeOptions::default(),
+            content,
+            events,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn web_search_many_with_mode_events(
+        &self,
+        queries: Vec<String>,
+        categories: Option<Vec<String>>,
+        engines: Option<Vec<String>>,
+        pageno: i64,
+        time_range: Option<String>,
+        language: Option<String>,
+        safesearch: i64,
+        mode_options: SearchModeOptions,
+        content: ContentOptions,
+        events: Option<EventSender>,
+    ) -> Value {
         let started = Instant::now();
         let paginated = pageno.clamp(1, 1000);
         let mut normalized_queries: Vec<String> = queries
@@ -1989,12 +2637,13 @@ impl SearchService {
             let engines = engines.clone();
             let time_range = time_range.clone();
             let language = language.clone();
+            let mode_options = mode_options.clone();
             let events = events.clone();
             async move {
                 let value = service
-                    .web_search_with_events(
+                    .web_search_with_mode_events(
                         &query, categories, engines, paginated, time_range, language, safesearch,
-                        content, index, events, false,
+                        mode_options, content, index, events, false,
                     )
                     .await;
                 serde_json::from_value::<SearchResponse>(value).ok()
@@ -2031,6 +2680,7 @@ impl SearchService {
                         cache_status: "miss".to_string(),
                         stale: false,
                         from_cache: false,
+                        research: None,
                         warnings: vec!["Invalid search response".to_string()],
                         error: Some("Invalid search response".to_string()),
                     }
@@ -2158,6 +2808,7 @@ impl SearchService {
             cache_status,
             stale: stale_any,
             from_cache: all_from_cache && !responses.is_empty(),
+            research: None,
             warnings,
             error: if all_errors { first_error } else { None },
         };
