@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Activity, Network, RotateCcw, Search, TriangleAlert, X } from 'lucide-react'
+import { cacheApi } from '../api'
+import type { ProxyGroupItem, ProxyGroupsResponse } from '../types'
 import type { EngineHealthItem, ProxyHealthItem } from '../types'
 import { EmptyState, SkeletonRows } from './EmptyState'
 import { cx } from '../lib/dom'
@@ -559,6 +561,156 @@ export function ProxyHealthPanel({
           icon={<Network size={18} />}
           title="暂无代理样本"
           description="执行网页抓取后，这里会统计各代理的成功率、平均耗时与失败原因。"
+        />
+      )}
+    </section>
+  )
+}
+
+function GroupHealthPie({ group }: { group: ProxyGroupItem }) {
+  const size = 96
+  const stroke = 9
+  const radius = (size - stroke) / 2
+  const circumference = 2 * Math.PI * radius
+  const total = group.nodes.length
+  const alive = group.nodes.filter((node) => node.alive).length
+  const failed = Math.max(0, total - alive)
+  const rate = total > 0 ? (alive / total) * 100 : 0
+  const successLength = total > 0 ? (alive / total) * circumference : 0
+  const failureLength = total > 0 ? (failed / total) * circumference : 0
+  const gap = alive > 0 && failed > 0 ? 2.2 : 0
+  const delays = group.nodes.filter((node) => node.alive && node.delay_ms > 0).map((node) => node.delay_ms)
+  const avgDelay = delays.length ? Math.round(delays.reduce((sum, value) => sum + value, 0) / delays.length) : 0
+  const title = `${group.label}：${alive}/${total} 节点存活${group.now ? `，当前 ${group.now}` : ''}`
+
+  return (
+    <div className="flex min-w-0 flex-col items-center text-center" title={title}>
+      <div
+        className="relative size-[96px] max-sm:size-[88px]"
+        role="img"
+        aria-label={`${group.label} 存活率 ${rate.toFixed(0)}%，${alive}/${total} 节点`}
+      >
+        <svg viewBox={`0 0 ${size} ${size}`} className="size-full -rotate-90">
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="rgba(255,255,255,0.065)" strokeWidth={stroke} />
+          {failureLength > 0 ? (
+            <circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke="var(--color-danger)"
+              strokeWidth={stroke}
+              strokeDasharray={`${Math.max(0.5, failureLength - gap)} ${circumference - Math.max(0.5, failureLength - gap)}`}
+              strokeDashoffset={-successLength}
+            />
+          ) : null}
+          {successLength > 0 ? (
+            <circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke="var(--color-ok)"
+              strokeWidth={stroke}
+              strokeDasharray={`${Math.max(0.5, successLength - gap)} ${circumference - Math.max(0.5, successLength - gap)}`}
+            />
+          ) : null}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className={cx('font-mono text-[16px] leading-none font-medium tracking-[-0.04em] tabular-nums', rateTone(rate).text)}>
+            {rate.toFixed(0)}%
+          </span>
+          <span className="mt-1 text-[10px] leading-none text-fg-4">存活率</span>
+        </div>
+      </div>
+      <div className="mt-2.5 max-w-full truncate text-[12.5px] leading-normal font-medium text-fg" title={group.label}>
+        {group.label}
+      </div>
+      <div className="mt-1 flex items-center justify-center gap-x-2.5 text-[11px] leading-normal whitespace-nowrap text-fg-3">
+        <span>存活 <b className="font-mono font-medium text-fg-2">{alive}/{total}</b></span>
+        {failed > 0 ? <span>异常 <b className="font-mono font-medium text-[#f2a4a4]">{failed}</b></span> : null}
+      </div>
+      <div className="mt-0.5 max-w-full truncate font-mono text-[10.5px] leading-normal text-fg-4">
+        {group.now ? `当前 ${group.now}` : total === 0 ? '暂无节点' : avgDelay > 0 ? `平均 ${avgDelay}ms` : group.name}
+      </div>
+    </div>
+  )
+}
+
+export function ProxyGroupHealthPanel({
+  embedded = false,
+  refreshKey = 0,
+}: {
+  embedded?: boolean
+  refreshKey?: number
+}) {
+  const [data, setData] = useState<ProxyGroupsResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const result = await cacheApi.proxyGroups()
+        if (active) {
+          setData(result)
+          setError('')
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : '读取 IP 组健康失败')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    setLoading(true)
+    void load()
+    const timer = window.setInterval(() => void load(), 20000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [refreshKey])
+
+  const groups = data?.groups ?? []
+  return (
+    <section className={cx('flex min-w-0 flex-col', embedded ? 'h-full border-t border-line pt-4' : 'mb-5 border-b border-line pb-5')}>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <span className="eyebrow">IP GROUPS / LIVE HEALTH</span>
+          <h2 className="mt-1 mb-0 text-[15.5px] leading-[1.4] font-semibold tracking-[-0.015em]">代理健康</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs text-fg-3">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <i className="size-2 rounded-[2px] bg-ok/85" aria-hidden="true" />
+            存活
+          </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <i className="size-2 rounded-[2px] bg-danger/85" aria-hidden="true" />
+            异常
+          </span>
+          <span className="whitespace-nowrap text-fg-4">实时 · 20s 刷新</span>
+        </div>
+      </div>
+      {error && !data ? (
+        <div className="flex items-center gap-2.5 rounded-[10px] bg-danger/10 px-3.5 py-2.5 text-[13px] leading-normal text-[#f3b0b0]" role="alert">
+          <TriangleAlert size={15} className="shrink-0" aria-hidden="true" />
+          读取代理健康失败：{error}
+        </div>
+      ) : loading && !data ? (
+        <SkeletonRows rows={2} variant="table" />
+      ) : groups.length ? (
+        <div className="grid flex-1 grid-cols-[repeat(auto-fit,minmax(96px,1fr))] content-center gap-x-4 gap-y-6">
+          {groups.map((group) => (
+            <GroupHealthPie key={group.name} group={group} />
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          compact
+          icon={<Network size={18} />}
+          title="暂无 IP 组"
+          description="在“设置 → 抓取代理”中导入订阅并启用代理核心后显示。"
         />
       )}
     </section>

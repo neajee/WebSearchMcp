@@ -2,6 +2,7 @@ pub mod cache;
 pub mod engines;
 pub mod health;
 pub mod playground;
+pub mod proxy_core;
 pub mod settings;
 
 use axum::routing::{get, post};
@@ -41,6 +42,15 @@ pub fn router() -> Router<Arc<AppState>> {
                 .put(engines::save_engines)
                 .delete(engines::reset_engines),
         )
+        .route(
+            "/cache/proxy/subscriptions",
+            get(proxy_core::list_subscriptions).put(proxy_core::save_subscriptions),
+        )
+        .route(
+            "/cache/proxy/subscriptions/refresh",
+            post(proxy_core::refresh_subscriptions),
+        )
+        .route("/cache/proxy/groups", get(proxy_core::list_groups))
         .route("/search", post(playground::test_search_stream))
         .route("/fetch", post(crate::fetch_api::fetch_batch_handler))
 }

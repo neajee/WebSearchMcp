@@ -155,6 +155,7 @@ export interface FetchRecord {
   status: number | null
   elapsed_ms: number
   proxy_port: string | null
+  proxy_route?: string | null
   error_type: string | null
   created_at: string
 }
@@ -246,6 +247,7 @@ export interface FetchItemResponse {
   cached_at: string | null
   content_type: string | null
   proxy_port: string | null
+  proxy_route?: string | null
   max_chars: number
   truncated: boolean
   ms: number
@@ -256,4 +258,69 @@ export interface FetchItemResponse {
 export interface BatchFetchResponse {
   results: FetchItemResponse[]
   batch_total_ms: number
+}
+
+export interface ProxySubscriptionItem {
+  name: string
+  url: string
+  enabled: boolean
+  provider_key: string
+  node_count: number
+  updated_at: string | null
+}
+
+export interface ProxyCoreApplyState {
+  status: string
+  updated_at: string | null
+  error?: string | null
+}
+
+export interface ProxySubscriptionsResponse {
+  subscriptions: ProxySubscriptionItem[]
+  core: {
+    active: boolean
+    reachable: boolean
+    port: number
+    api_port: number
+    data_dir: string
+    config_path: string
+    reload_pending: boolean
+    apply: ProxyCoreApplyState
+  }
+}
+
+export interface ProxyGroupNode {
+  name: string
+  type: string
+  alive: boolean
+  delay_ms: number
+  provider: string | null
+}
+
+export interface ProxyGroupItem {
+  name: string
+  label: string
+  type: string
+  strategy: string
+  now: string | null
+  member_count: number
+  nodes: ProxyGroupNode[]
+}
+
+export interface ProxyProviderItem {
+  name: string
+  vehicle_type: string
+  node_count: number
+  updated_at: string | null
+  subscription_info?: Record<string, number> | null
+}
+
+export interface ProxyGroupsResponse {
+  groups: ProxyGroupItem[]
+  providers: ProxyProviderItem[]
+  core: {
+    api_port: number
+    reachable: boolean
+    apply: ProxyCoreApplyState
+  }
 }

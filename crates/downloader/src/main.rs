@@ -1,4 +1,4 @@
-//! Build-time downloader for verified upstream runtime binaries (Obscura, RustXNG).
+//! Build-time downloader for verified upstream runtime binaries (Obscura, RustXNG, meow).
 
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
@@ -97,6 +97,21 @@ fn expected_checksum(
         ("rustxng", "0.70.1", "aarch64") => {
             "cc3fb2d86bd77e1ae4a9418ef15cd94c75ff073556ed6eff2bc2bf032560da6e"
         }
+        ("rustxng", "1.4.1", "x86_64") => {
+            "81ad699eb10ce5c18e48fd22e035b67cc822e42cbfc6d2797d7d1af271d7f13e"
+        }
+        ("rustxng", "1.4.1", "aarch64") => {
+            "02b0ff2d680d6be9ebf836608f79a6531fddf2353d9d8f8c30d2e5f9547afeff"
+        }
+        ("meow", "0.33.0", "x86_64") => {
+            "53dc10d4e31eec3e1e3fe47c12c4c8e251e182d7b8d2addc809cc9506c961639"
+        }
+        ("meow", "0.33.3", "x86_64") => {
+            "bbe45f351c6bef15d1c6314c45f811fbeaeb0c78864e706072dac9bbf3e65351"
+        }
+        ("meow", "0.33.3", "aarch64") => {
+            "7f995d22d2c938ed85a719851d4a8b8416851bd405902fe5c6af535191edc10a"
+        }
         _ => {
             return Err(format!(
                 "no checksum configured for {tool} {version} on {arch}; pass --sha256"
@@ -127,6 +142,17 @@ fn download_url(options: &Options, arch: &str) -> String {
             };
             format!(
                 "{base}/v{}/rustxng-v{}-{arch}-unknown-linux-gnu",
+                options.version, options.version
+            )
+        }
+        "meow" => {
+            let base = if options.base_url.is_empty() {
+                "https://github.com/meow-rs/meow-rs/releases/download"
+            } else {
+                options.base_url.trim_end_matches('/')
+            };
+            format!(
+                "{base}/v{}/meow-v{}-{arch}-unknown-linux-gnu.tar.gz",
                 options.version, options.version
             )
         }
@@ -305,22 +331,54 @@ fn install_binary(tool: &str, downloaded: &Path, output: &Path) -> Result<(), St
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    if tool == "obscura" {
+    if tool == "obscura" || tool == "meow" {
         let temp_dir = env::temp_dir().join(format!("websearch-extract-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
-        let status = Command::new("tar")
-            .args(["-xzf"])
-            .arg(downloaded)
-            .arg("-C")
-            .arg(&temp_dir)
-            .arg("obscura")
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err("failed to extract obscura archive".to_string());
+        if tool == "obscura" {
+            let status = Command::new("tar")
+                .args(["-xzf"])
+                .arg(downloaded)
+                .arg("-C")
+                .arg(&temp_dir)
+                .arg("obscura")
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("failed to extract obscura archive".to_string());
+            }
+            fs::copy(temp_dir.join("obscura"), output).map_err(|e| e.to_string())?;
+        } else {
+            let status = Command::new("tar")
+                .args(["-xzf"])
+                .arg(downloaded)
+                .arg("-C")
+                .arg(&temp_dir)
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("failed to extract meow archive".to_string());
+            }
+            let mut found: Option<PathBuf> = None;
+            let mut stack = vec![temp_dir.clone()];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = fs::read_dir(&dir) else { continue };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else if path.file_name().and_then(|name| name.to_str()) == Some("meow") {
+                        found = Some(path);
+                        break;
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            let found = found.ok_or_else(|| "meow binary not found in archive".to_string())?;
+            fs::copy(found, output).map_err(|e| e.to_string())?;
         }
-        fs::copy(temp_dir.join("obscura"), output).map_err(|e| e.to_string())?;
         let _ = fs::remove_dir_all(&temp_dir);
     } else {
         fs::copy(downloaded, output).map_err(|e| e.to_string())?;

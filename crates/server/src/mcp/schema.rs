@@ -7,7 +7,7 @@ pub fn tool_definitions() -> Vec<Value> {
 fn web_search_tool() -> Value {
     json!({
         "name": "web_search",
-        "description": "Search one query or a list of up to five independent queries concurrently (MAX_CONCURRENT_QUERIES=5). Batches are truncated to five with a warning. Results are always sorted by (query_index, rank) with rank starting at 1 per query; scores are comparable only within the same query. Responses include unified diagnostics, engine stats, duplicates, and timings.",
+        "description": "Search one query or a list of up to five independent queries concurrently (MAX_CONCURRENT_QUERIES=5). Batches are truncated to five with a warning. Results are always sorted by (query_index, rank) with rank starting at 1 per query; scores are comparable only within the same query. Responses include unified diagnostics, engine stats, duplicates, and timings. Optional content mode enriches top results with cleaned page content (none | highlight | full). Query tips: for hardware/technical topics prefer concise English keywords (e.g. \"MI50 amber LED Instinct\", \"X99 Q-code b4\") and narrow engines with categories such as [\"it\"] or [\"general\",\"it\"]; Chinese community queries can stay in Chinese.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -17,12 +17,15 @@ fn web_search_tool() -> Value {
                         {"type": "array", "items": {"type": "string"}, "maxItems": 5}
                     ]
                 },
-                "categories": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+                "categories": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}], "description": "Engine categories to narrow selection, e.g. [\"it\"] for technical/software/hardware topics or [\"general\"] for web. For mixed hardware queries try [\"general\",\"it\"]."},
                 "engines": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
                 "pageno": {"type": "integer", "default": 1},
                 "time_range": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 "language": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                "safesearch": {"type": "integer", "default": 0},
+                "safesearch": {"type": "integer", "default": 2},
+                "content": {"type": "string", "enum": ["none", "highlight", "full"], "default": "none", "description": "Optional second-stage content enrichment for top results: none (default JSON only), highlight (static HTTP + readability cleaning, truncated to content_chars), full (cleaned Markdown, with Obscura fallback only when HTTP content is missing/JS-only)."},
+                "content_chars": {"type": "integer", "minimum": 100, "maximum": 50000, "description": "Maximum characters per enriched result (default 800 for highlight, 12000 for full)."},
+                "content_top_k": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Number of top results to enrich (default 5 for highlight, 3 for full)."},
                 "max_tokens": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}], "description": "Optional approximate token budget; excess results are trimmed from the end."}
             },
             "required": ["query"]

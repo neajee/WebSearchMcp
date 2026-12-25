@@ -1,6 +1,7 @@
 use crate::mcp::browser::handle_browser_use;
 use crate::state::AppState;
 use serde_json::Value;
+use websearch_core::models::{ContentMode, ContentOptions};
 use std::sync::Arc;
 
 fn parse_string_list(value: Option<&Value>) -> Option<Vec<String>> {
@@ -63,7 +64,21 @@ pub async fn tool_web_search_with_preview(
     let safesearch = arguments
         .get("safesearch")
         .and_then(Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(2);
+    let content_mode = match parse_optional_string(arguments.get("content")) {
+        None => ContentMode::None,
+        Some(text) => ContentMode::parse(&text)
+            .ok_or_else(|| "content must be one of none, highlight, full".to_string())?,
+    };
+    let content_chars = arguments
+        .get("content_chars")
+        .and_then(Value::as_u64)
+        .map(|item| item as usize);
+    let content_top_k = arguments
+        .get("content_top_k")
+        .and_then(Value::as_u64)
+        .map(|item| item as usize);
+    let content = ContentOptions::from_parts(content_mode, content_chars, content_top_k);
     let max_tokens = arguments
         .get("max_tokens")
         .and_then(Value::as_u64)
@@ -79,6 +94,7 @@ pub async fn tool_web_search_with_preview(
                 time_range,
                 language,
                 safesearch,
+                content,
                 events,
             )
             .await
@@ -86,7 +102,8 @@ pub async fn tool_web_search_with_preview(
         state
             .search
             .web_search_many_with_events(
-                queries, categories, engines, pageno, time_range, language, safesearch, events,
+                queries, categories, engines, pageno, time_range, language, safesearch, content,
+                events,
             )
             .await
     } else {
@@ -100,6 +117,7 @@ pub async fn tool_web_search_with_preview(
                 time_range,
                 language,
                 safesearch,
+                content,
                 0,
                 events,
                 true,

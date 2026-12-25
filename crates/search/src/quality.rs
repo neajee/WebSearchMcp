@@ -2,7 +2,7 @@ use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use std::collections::{HashMap, HashSet};
 use url::Url;
 use websearch_core::models::SearchResult;
-use websearch_core::ranking::tokens;
+use websearch_core::ranking::{bm25_scores, tokens};
 use websearch_core::url_utils::normalize_url;
 
 const MAX_SNIPPET_CHARS: usize = 320;
@@ -214,34 +214,575 @@ fn is_stopword(word: &str) -> bool {
     )
 }
 
-pub fn rerank_by_query_relevance(results: &mut [SearchResult], query: &str) {
-    let query_tokens: Vec<String> = tokens(query)
+fn meaningful_query_tokens(query: &str) -> Vec<String> {
+    tokens(query)
         .into_iter()
         .filter(|token| !is_stopword(token))
+        .collect()
+}
+
+fn token_weight(token: &str) -> f64 {
+    let ascii_alnum = token
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    if ascii_alnum && token.chars().any(|ch| ch.is_ascii_alphabetic()) {
+        2.5
+    } else {
+        1.0
+    }
+}
+
+fn is_distinctive_token(token: &str) -> bool {
+    token.chars().count() >= 2
+        && token
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        && token.chars().any(|ch| ch.is_ascii_alphabetic())
+}
+
+fn is_model_token(token: &str) -> bool {
+    is_distinctive_token(token) && token.chars().any(|ch| ch.is_ascii_digit())
+}
+
+fn matches_token(text_lower: &str, doc_tokens: &HashSet<String>, token: &str) -> bool {
+    if doc_tokens.contains(token) {
+        return true;
+    }
+    // Allow ASCII model/technology names to match longer tokens such as
+    // "pcie" inside "pcie4". Short tokens keep exact matching to avoid noise.
+    token.is_ascii() && token.len() >= 3 && text_lower.contains(token)
+}
+
+fn compact_text(input: &str) -> String {
+    input
+        .chars()
+        .filter(|ch| ch.is_alphanumeric() || ('\u{3400}'..='\u{9fff}').contains(ch))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Drop candidates that do not contain any meaningful query term. When the
+/// query includes a distinctive ASCII model/brand term (for example `MI50` or
+/// `X99`), at least one such term must also occur in the result.
+pub struct RelevanceFilterOutcome {
+    pub results: Vec<SearchResult>,
+    pub dropped: usize,
+}
+
+pub fn filter_low_relevance(results: Vec<SearchResult>, query: &str) -> RelevanceFilterOutcome {
+    let query_tokens = meaningful_query_tokens(query);
+    if query_tokens.is_empty() || results.is_empty() {
+        return RelevanceFilterOutcome {
+            results,
+            dropped: 0,
+        };
+    }
+    let model_tokens: Vec<String> = query_tokens
+        .iter()
+        .filter(|token| is_model_token(token))
+        .cloned()
         .collect();
+    let distinctive: Vec<String> = if model_tokens.is_empty() {
+        query_tokens
+            .iter()
+            .filter(|token| is_distinctive_token(token))
+            .cloned()
+            .collect()
+    } else {
+        model_tokens
+    };
+    let mut kept = Vec::with_capacity(results.len());
+    let mut dropped = 0usize;
+    for item in results {
+        let text_lower = format!("{} {} {}", item.title, item.snippet, item.url).to_lowercase();
+        let doc_tokens: HashSet<String> = tokens(&text_lower).into_iter().collect();
+        let has_any_term = query_tokens
+            .iter()
+            .any(|token| matches_token(&text_lower, &doc_tokens, token));
+        let has_distinctive_term = distinctive.is_empty()
+            || distinctive
+                .iter()
+                .any(|token| matches_token(&text_lower, &doc_tokens, token));
+        if has_any_term && has_distinctive_term {
+            kept.push(item);
+        } else {
+            dropped += 1;
+        }
+    }
+    RelevanceFilterOutcome {
+        results: kept,
+        dropped,
+    }
+}
+
+const ADULT_DOMAIN_TOKENS: &[&str] = &[
+    "porn",
+    "porno",
+    "pornhub",
+    "xvideos",
+    "xnxx",
+    "xhamster",
+    "redtube",
+    "youporn",
+    "porntube",
+    "spankbang",
+    "eporner",
+    "beeg",
+    "brazzers",
+    "bangbros",
+    "naughtyamerica",
+    "realitykings",
+    "onlyfans",
+    "fansly",
+    "chaturbate",
+    "stripchat",
+    "livejasmin",
+    "bongacams",
+    "myfreecams",
+    "cam4",
+    "camgirl",
+    "sexcam",
+    "sexvid",
+    "sextube",
+    "sexvideo",
+    "hentai",
+    "nhentai",
+    "hanime",
+    "exhentai",
+    "javbus",
+    "javdb",
+    "javmost",
+    "javguru",
+    "supjav",
+    "missav",
+    "jable",
+    "91porn",
+    "avgle",
+    "rule34",
+    "gelbooru",
+    "adultfriendfinder",
+    "xxx",
+];
+
+const ADULT_TEXT_TERMS: &[&str] = &[
+    "色情",
+    "淫秽",
+    "黄片",
+    "毛片",
+    "黄网",
+    "黄色网站",
+    "黄色视频",
+    "成人视频",
+    "成人网站",
+    "成人电影",
+    "成人影片",
+    "成人漫画",
+    "成人动漫",
+    "成人社区",
+    "成人论坛",
+    "成人直播",
+    "成人内容",
+    "色情视频",
+    "色情网站",
+    "色情直播",
+    "av女优",
+    "av在线",
+    "av影片",
+    "av网站",
+    "av观看",
+    "av下载",
+    "日本av",
+    "国产av",
+    "女优",
+    "约炮",
+    "約炮",
+    "裸聊",
+    "裸体",
+    "做爱",
+    "性爱",
+    "性交",
+    "口交",
+    "肛交",
+    "自慰",
+    "乱伦",
+    "偷拍",
+    "裙底",
+    "嫩模",
+    "外围女",
+    "楼凤",
+    "招嫖",
+    "嫖娼",
+    "禁片",
+    "里番",
+    "工口",
+    "无码",
+    "無修正",
+    "国产自拍",
+    "麻豆传媒",
+    "糖心vlog",
+    "草榴",
+    "91视频",
+    "援交",
+    "撸管",
+    "射精",
+    "阴茎",
+    "阴道",
+    "春药",
+    "迷药",
+    "催情",
+    "アダルト",
+    "エロ",
+    "痴女",
+    "中出し",
+    "乱交",
+    "セックス",
+    "官能",
+    "人妻",
+    "熟女",
+];
+
+const ADULT_ASCII_TOKENS: &[&str] = &[
+    "porn",
+    "porno",
+    "pornography",
+    "xxx",
+    "nsfw",
+    "hentai",
+    "milf",
+    "creampie",
+    "blowjob",
+    "handjob",
+    "cumshot",
+    "masturbation",
+    "camgirl",
+    "onlyfans",
+    "bdsm",
+    "escort",
+    "sexvideo",
+    "sextape",
+    "sexcam",
+    "pornhub",
+    "xvideos",
+    "xhamster",
+    "xnxx",
+];
+
+const ADULT_ASCII_PHRASES: &[&str] = &[
+    "sex video",
+    "sex videos",
+    "porn video",
+    "porn videos",
+    "adult video",
+    "adult videos",
+    "naked girl",
+    "naked girls",
+    "naked woman",
+    "naked women",
+    "nude girl",
+    "nude girls",
+    "free porn",
+    "sex tape",
+    "sex cam",
+    "live sex",
+    "adult cam",
+    "adult chat",
+    "adult dating",
+    "japanese av",
+    "av video",
+];
+
+const SPAM_TEXT_TERMS: &[&str] = &[
+    "刷单",
+    "兼职日赚",
+    "加微信",
+    "加v",
+    "电报群",
+    "内部优惠券",
+    "领券",
+    "博彩",
+    "赌场",
+    "娱乐城",
+    "威尼斯人",
+    "澳门赌场",
+    "六合彩",
+    "时时彩",
+    "投注",
+];
+
+const AD_DOMAIN_TOKENS: &[&str] = &[
+    "doubleclick",
+    "googlesyndication",
+    "googleadservices",
+    "adservice",
+    "adclick",
+    "eclk",
+    "hooos",
+];
+
+const AD_TEXT_MARKERS: &[&str] = &[
+    "[广告]",
+    "【广告】",
+    "(广告)",
+    "（广告）",
+    "[推广]",
+    "【推广】",
+    "[赞助]",
+    "【赞助】",
+    "[sponsored]",
+    "(sponsored)",
+    "[promoted]",
+    "(promoted)",
+    "商业推广",
+    "广告推广",
+    "赞助内容",
+    "advertorial",
+    "advertisement",
+];
+
+pub struct BlockedContentOutcome {
+    pub results: Vec<SearchResult>,
+    pub dropped_adult: usize,
+    pub dropped_ad: usize,
+}
+
+fn host_from_url(url: &str) -> String {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_lowercase))
+        .unwrap_or_default()
+}
+
+fn host_matches_token(host: &str, token: &str) -> bool {
+    host.split('.').any(|label| {
+        label == token
+            || label.starts_with(token)
+            || (token.len() >= 4 && label.ends_with(token))
+    })
+}
+
+fn contains_ascii_term(doc_tokens: &HashSet<String>, term: &str) -> bool {
+    if doc_tokens.contains(term) {
+        return true;
+    }
+    term.len() >= 5
+        && doc_tokens
+            .iter()
+            .any(|token| token.starts_with(term))
+}
+
+fn is_adult_or_spam(url: &str, text_lower: &str, doc_tokens: &HashSet<String>) -> bool {
+    let host = host_from_url(url);
+    if ADULT_DOMAIN_TOKENS
+        .iter()
+        .any(|token| host_matches_token(&host, token))
+    {
+        return true;
+    }
+    if ADULT_TEXT_TERMS.iter().any(|term| text_lower.contains(term))
+        || SPAM_TEXT_TERMS.iter().any(|term| text_lower.contains(term))
+    {
+        return true;
+    }
+    if ADULT_ASCII_TOKENS
+        .iter()
+        .any(|term| contains_ascii_term(doc_tokens, term))
+    {
+        return true;
+    }
+    if ADULT_ASCII_PHRASES
+        .iter()
+        .any(|phrase| text_lower.contains(phrase))
+    {
+        return true;
+    }
+    let url_lower = url.to_lowercase();
+    url_lower.contains("/porn")
+        || url_lower.contains("/xxx")
+        || url_lower.contains("/hentai")
+        || url_lower.contains("/adult/")
+}
+
+fn is_ad_or_promotional(item: &SearchResult, text_lower: &str) -> bool {
+    let host = host_from_url(&item.url);
+    if AD_DOMAIN_TOKENS
+        .iter()
+        .any(|token| host_matches_token(&host, token))
+    {
+        return true;
+    }
+    let title_lower = item.title.trim().to_lowercase();
+    let snippet_lower = item.snippet.trim().to_lowercase();
+    if AD_TEXT_MARKERS
+        .iter()
+        .any(|marker| title_lower.contains(marker) || text_lower.contains(marker))
+    {
+        return true;
+    }
+    let title_is_labeled = ["广告", "推广", "赞助", "sponsored", "promoted", "advertisement", "ad:"]
+        .iter()
+        .any(|prefix| title_lower.starts_with(prefix))
+        || [" - 广告", " - 推广", " | 广告", " | 推广", " - sponsored", " | sponsored"]
+            .iter()
+            .any(|suffix| title_lower.ends_with(suffix));
+    if title_is_labeled {
+        return true;
+    }
+    ["广告", "推广", "赞助", "sponsored", "promoted", "advertisement"]
+        .iter()
+        .any(|prefix| {
+            snippet_lower.starts_with(prefix)
+                && snippet_lower
+                    .chars()
+                    .nth(prefix.chars().count())
+                    .map(|ch| ch.is_whitespace() || matches!(ch, '·' | '-' | '|' | ':' | '：'))
+                    .unwrap_or(false)
+        })
+}
+
+/// Remove adult/porn, spam and clearly labeled advertising results before
+/// relevance ranking. This complements engine-side safe search, which some
+/// Chinese engines ignore or implement inconsistently.
+///
+/// `safesearch` levels follow the API contract: 2 (strict, default) removes
+/// both adult/spam and ads; 1 removes adult/spam only; 0 disables the adult/spam
+/// filter so callers can intentionally query sensitive topics. Labeled ads and
+/// ad-redirect domains stay filtered at every level.
+pub fn filter_blocked_content(results: Vec<SearchResult>, safesearch: i64) -> BlockedContentOutcome {
+    let block_adult = safesearch >= 1;
+    let mut kept = Vec::with_capacity(results.len());
+    let mut dropped_adult = 0usize;
+    let mut dropped_ad = 0usize;
+    for item in results {
+        let text_lower = format!("{} {}", item.title, item.snippet).to_lowercase();
+        let doc_tokens: HashSet<String> = tokens(&text_lower).into_iter().collect();
+        if block_adult && is_adult_or_spam(&item.url, &text_lower, &doc_tokens) {
+            dropped_adult += 1;
+            continue;
+        }
+        if is_ad_or_promotional(&item, &text_lower) {
+            dropped_ad += 1;
+            continue;
+        }
+        kept.push(item);
+    }
+    BlockedContentOutcome {
+        results: kept,
+        dropped_adult,
+        dropped_ad,
+    }
+}
+
+fn engine_weight(item: &SearchResult) -> f64 {
+    let mut names: Vec<String> = Vec::new();
+    if let Some(engine) = &item.engine {
+        names.push(engine.to_lowercase());
+    }
+    for engine in &item.engines {
+        let lower = engine.to_lowercase();
+        if !names.contains(&lower) {
+            names.push(lower);
+        }
+    }
+    let mut weight = 1.0_f64;
+    for name in &names {
+        let candidate = if name == "cnbing" || name == "bing" || name.starts_with("bing ") {
+            1.50
+        } else if name == "exa" {
+            1.35
+        } else if name == "360search" {
+            1.30
+        } else if matches!(name.as_str(), "duckduckgo" | "brave" | "mojeek") {
+            1.25
+        } else if matches!(name.as_str(), "yandex" | "qwant") {
+            1.15
+        } else if matches!(name.as_str(), "baidu" | "sogou" | "quark") {
+            1.10
+        } else if matches!(name.as_str(), "github" | "stack overflow" | "stackexchange") {
+            1.10
+        } else {
+            1.00
+        };
+        weight = weight.max(candidate);
+    }
+    weight
+}
+
+pub fn rerank_by_query_relevance(results: &mut [SearchResult], query: &str) {
+    let query_tokens = meaningful_query_tokens(query);
     if query_tokens.is_empty() {
         sort_by_score(results);
         return;
     }
     let query_set: HashSet<&String> = query_tokens.iter().collect();
-    for item in results.iter_mut() {
-        let title_tokens = tokens(&item.title.to_lowercase());
-        let snippet_tokens = tokens(&item.snippet.to_lowercase());
-        let title_set: HashSet<&String> = title_tokens.iter().collect();
-        let snippet_set: HashSet<&String> = snippet_tokens.iter().collect();
-        let title_matches = query_set
+    let weights: HashMap<&String, f64> = query_tokens
+        .iter()
+        .map(|token| (token, token_weight(token)))
+        .collect();
+    let total_weight: f64 = weights.values().sum::<f64>().max(1.0);
+    let distinctive: Vec<&String> = query_tokens
+        .iter()
+        .filter(|token| is_distinctive_token(token))
+        .collect();
+    let bm25 = bm25_scores(query, results);
+    let max_bm25 = bm25.iter().copied().fold(0.0_f64, f64::max);
+    let compact_query = compact_text(query);
+    for (index, item) in results.iter_mut().enumerate() {
+        let title_lower = item.title.to_lowercase();
+        let snippet_lower = item.snippet.to_lowercase();
+        let url_lower = item.url.to_lowercase();
+        let title_tokens: HashSet<String> = tokens(&title_lower).into_iter().collect();
+        let snippet_tokens: HashSet<String> = tokens(&snippet_lower).into_iter().collect();
+        let url_tokens: HashSet<String> = tokens(&url_lower).into_iter().collect();
+        let weighted_matches = |text_lower: &str, doc_tokens: &HashSet<String>| -> f64 {
+            query_set
+                .iter()
+                .filter(|token| matches_token(text_lower, doc_tokens, token))
+                .map(|token| weights.get(*token).copied().unwrap_or(1.0))
+                .sum()
+        };
+        let title_coverage = weighted_matches(&title_lower, &title_tokens) / total_weight;
+        let snippet_coverage = weighted_matches(&snippet_lower, &snippet_tokens) / total_weight;
+        let url_coverage = weighted_matches(&url_lower, &url_tokens) / total_weight;
+        let bm25_normalized = if max_bm25 > 0.0 {
+            bm25[index] / max_bm25
+        } else {
+            0.0
+        };
+        let phrase_bonus = if compact_query.chars().count() >= 2 {
+            if compact_text(&item.title).contains(&compact_query) {
+                0.45
+            } else if compact_text(&item.snippet).contains(&compact_query) {
+                0.20
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        let distinctive_bonus = if distinctive.is_empty() {
+            0.0
+        } else if distinctive
             .iter()
-            .filter(|token| title_set.contains(**token))
-            .count();
-        let snippet_matches = query_set
+            .any(|token| matches_token(&title_lower, &title_tokens, token))
+        {
+            0.30
+        } else if distinctive
             .iter()
-            .filter(|token| snippet_set.contains(**token))
-            .count();
-        let title_coverage = title_matches as f64 / query_set.len() as f64;
-        let snippet_coverage = snippet_matches as f64 / query_set.len() as f64;
-        let base = item.score.unwrap_or(1.0).max(0.01);
-        let adjusted = base * (0.35 + 1.30 * title_coverage + 0.35 * snippet_coverage);
-        item.score = Some(adjusted);
+            .any(|token| matches_token(&snippet_lower, &snippet_tokens, token))
+        {
+            0.10
+        } else {
+            0.0
+        };
+        let base = (item.score.unwrap_or(1.0).clamp(0.1, 8.0) * engine_weight(item)).sqrt();
+        let relevance = 0.20
+            + 1.10 * title_coverage
+            + 0.40 * snippet_coverage
+            + 0.15 * url_coverage
+            + 0.65 * bm25_normalized
+            + phrase_bonus
+            + distinctive_bonus;
+        item.score = Some(base * relevance);
     }
     sort_by_score(results);
 }
@@ -400,6 +941,7 @@ mod tests {
             published_date: None,
             query_index: 0,
             rank: 0,
+            content: None,
         }
     }
 
@@ -509,5 +1051,115 @@ mod tests {
         let (ranked, duplicates) = clean_and_rank(items, 0);
         assert_eq!(ranked.len(), 2);
         assert_eq!(duplicates, 2);
+    }
+
+    #[test]
+    fn relevance_filter_drops_unrelated_and_missing_model_results() {
+        let items = vec![
+            result(
+                "Led Zeppelin - Official Site",
+                "https://example.com/led",
+                "Rock band history",
+                1.0,
+            ),
+            result(
+                "50mm 指示灯 批发",
+                "https://example.com/led50",
+                "指示灯 产品",
+                1.0,
+            ),
+            result(
+                "MI50 显卡指示灯说明",
+                "https://example.com/mi50",
+                "MI50 指示灯状态与故障",
+                1.0,
+            ),
+        ];
+        let outcome = filter_low_relevance(items, "MI50 指示灯");
+        assert_eq!(outcome.dropped, 2);
+        assert_eq!(outcome.results.len(), 1);
+        assert!(outcome.results[0].title.contains("MI50"));
+    }
+
+    #[test]
+    fn relevance_filter_requires_model_token_when_present() {
+        let items = vec![
+            result(
+                "fast-fifo",
+                "https://www.npmjs.com/package/fast-fifo",
+                "code module for queues",
+                1.0,
+            ),
+            result(
+                "X99 Q-code b4 meaning",
+                "https://example.com/x99-b4",
+                "X99 motherboard Q-code b4",
+                1.0,
+            ),
+        ];
+        let outcome = filter_low_relevance(items, "X99 Q-code b4");
+        assert_eq!(outcome.results.len(), 1);
+        assert_eq!(outcome.dropped, 1);
+        assert!(outcome.results[0].title.contains("X99"));
+    }
+
+    #[test]
+    fn blocks_adult_spam_and_labeled_ads() {
+        let items = vec![
+            result(
+                "MI50 显卡视频",
+                "https://www.pornhub.com/view_video.php",
+                "MI50 指示灯",
+                1.0,
+            ),
+            result(
+                "MI50 同城约炮",
+                "https://example.com/meet",
+                "MI50 指示灯 裸聊",
+                1.0,
+            ),
+            result(
+                "[广告] MI50 指示灯优惠",
+                "https://example.com/ad",
+                "MI50 指示灯",
+                1.0,
+            ),
+            result(
+                "MI50 显卡改一体水经验分享",
+                "https://example.com/mi50",
+                "MI50 指示灯 状态",
+                1.0,
+            ),
+        ];
+        let outcome = filter_blocked_content(items.clone(), 2);
+        assert_eq!(outcome.dropped_adult, 2);
+        assert_eq!(outcome.dropped_ad, 1);
+        assert_eq!(outcome.results.len(), 1);
+        assert!(outcome.results[0].url.contains("/mi50"));
+
+        let unrestricted = filter_blocked_content(items, 0);
+        assert_eq!(unrestricted.dropped_adult, 0);
+        assert_eq!(unrestricted.dropped_ad, 1);
+        assert_eq!(unrestricted.results.len(), 3);
+    }
+
+    #[test]
+    fn relevance_rerank_prefers_distinctive_model_term_with_bm25() {
+        let mut items = vec![
+            result(
+                "50mm 指示灯 批发",
+                "https://example.com/led50",
+                "指示灯 产品",
+                1.0,
+            ),
+            result(
+                "MI50 显卡改一体水经验分享",
+                "https://example.com/mi50",
+                "MI50 显卡 指示灯 状态",
+                1.0,
+            ),
+        ];
+        rerank_by_query_relevance(&mut items, "MI50 指示灯");
+        assert!(items[0].title.contains("MI50"));
     }
 }

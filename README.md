@@ -103,7 +103,7 @@ The Docker image stage downloads and verifies the Obscura and RustXNG release bi
 |---|---|---|
 | `BINARY_DOWNLOAD_PROXY` | empty | HTTP proxy used for upstream binary downloads during build |
 | `OBSCURA_VERSION` | `0.2.9` | Pinned Obscura release |
-| `RUSTXNG_VERSION` | `0.70.1` | Pinned RustXNG release |
+| `RUSTXNG_VERSION` | `1.4.1` | Pinned RustXNG release |
 | `OBSCURA_BASE_URL` | GitHub releases | Mirror base URL for Obscura |
 | `RUSTXNG_BASE_URL` | GitHub releases | Mirror base URL for RustXNG |
 
@@ -128,9 +128,20 @@ docker compose build \
 | `OBSCURA_MCP_URL` | empty (supervisor sets) | Resident Obscura browser session endpoint |
 | `OBSCURA_RENDER_URLS` | empty (supervisor sets) | Comma-separated renderer MCP endpoints |
 | `OBSCURA_RENDER_PROXIES` | empty (supervisor sets) | Proxy label aligned with renderer endpoints |
-| `OUTBOUND_PROXY` | empty | Default outbound proxy; also used for RustXNG |
-| `FETCH_PROXIES` | empty | Static HTTP fetch proxy rotation list |
+| `OUTBOUND_PROXY` | empty | Manual/legacy outbound proxy; when `PROXY_SUBSCRIPTIONS` is set the supervisor overrides it with the local Rust proxy core port |
+| `FETCH_PROXIES` | empty | Static HTTP fetch proxy list; automatically overridden to the local Rust proxy core port when `PROXY_SUBSCRIPTIONS` is set |
 | `OBSCURA_PROXY` | empty | Obscura proxy or comma-separated list; defaults to `OUTBOUND_PROXY`, then HTTP port `7890` derived from the first fetch proxy |
+| `PROXY_SUBSCRIPTIONS` | empty | Independently imported airport subscriptions (`name=URL` or bare URL, comma/newline separated); enables the embedded Rust proxy core |
+| `PROXY_CORE_BIN` | `/opt/meow/meow` | Rust proxy core binary path (meow-rs) |
+| `PROXY_CORE_PORT` | `29484` | Local Rust proxy core listen port (127.0.0.1 only) |
+| `PROXY_CORE_DATA_DIR` | `/data/mcp/proxy-core` | Proxy core config, subscription cache and provider directory |
+| `EXA_ENABLED` | `true` | Enable the Exa downstream search engine; defaults to Exa's free keyless hosted MCP (`web_search_exa`) merged as `engine: "exa"` |
+| `EXA_MCP_URL` | `https://mcp.exa.ai/mcp` | Exa hosted MCP endpoint (free rate-limited; can point to the EU endpoint) |
+| `EXA_PROXY` | empty | Optional proxy for Exa MCP requests; direct connection to the official API is used by default |
+| `EXA_API_KEY` | empty | Optional Exa API key forwarded as `x-api-key` for account quota |
+| `EXA_NUM_RESULTS` | `8` | Results per Exa search (1–20) |
+| `EXA_TIMEOUT_MS` | `8000` | Exa MCP request timeout in milliseconds |
+| `EXA_MIN_INTERVAL_MS` | `2000` | Minimum interval between Exa requests (ms) to stay within free limits |
 | `FETCH_TIMEOUT` | `20` | Static fetch timeout in seconds |
 | `FETCH_PROXY_TIMEOUT` | `2` | Per-proxy static fetch timeout |
 | `FETCH_CONCURRENCY` | `8` | Maximum concurrent fetch requests |
@@ -139,6 +150,8 @@ docker compose build \
 | `RENDER_ENABLED` | `1` | Enable Obscura rendering |
 | `RENDER_TIMEOUT_MS` | `8000` | Independent render timeout (ms) after HTTP content is missing/invalid |
 | `RENDER_CONCURRENCY` | `2` | Number of resident Obscura renderer workers (1–4) |
+| `SEARCH_CONCURRENCY` | `2` | Max concurrent upstream searches sent to RustXNG (1–5), limiting batch bursts |
+| `SEARCH_MIN_INTERVAL_MS` | `1000` | Minimum gap between upstream search starts (ms), paired with RustXNG host spacing to avoid bans |
 | `MCP_CORS_ORIGINS` | localhost values | Comma-separated allowed CORS origins |
 | `MCP_LOG_LEVEL` | `INFO` | Console/log level |
 | `MCP_LOG_RETENTION_DAYS` | `30` | Log retention in days; `0` disables time pruning |
@@ -147,6 +160,22 @@ docker compose build \
 | `SEARCH_CACHE_BACKUP_KEEP` | `7` | Number of backup files to keep |
 
 Runtime settings (TTL rules, stale grace, fetch cache hours, fuzzy thresholds, proxies and domain rules) are stored in `runtime-settings.json` next to the SQLite database and editable in the console without restarting.
+
+## Standalone Rust proxy core (meow-rs)
+
+WebSearch no longer depends on the mihomo container or its rule port. The supervisor manages an embedded standalone Rust proxy core, [meow-rs 0.33.3](https://github.com/meow-rs/meow-rs) (a Rust Clash/mihomo-compatible implementation supporting VLESS/REALITY, Hysteria2, Trojan, Shadowsocks, VMess subscriptions):
+
+- Import multiple airport subscriptions separately via `PROXY_SUBSCRIPTIONS` in `.env`: comma/newline-separated `name=URL` or bare `URL` entries (e.g. `sub1=https://...,sub2=https://...`). Subscription URLs stay in `.env` and are never committed.
+- At startup the supervisor generates `/data/mcp/proxy-core/config.yaml`; meow fetches/refreshes provider nodes itself and listens on local `127.0.0.1:29484` (`PROXY_CORE_PORT`). `OUTBOUND_PROXY`, `FETCH_PROXIES` and Obscura proxies are overridden to this local core port; there is no local-proxy fallback. If the core fails to start, the service exits instead of falling back to direct egress.
+- Generated rules use sticky per-domain routing across region `load-balance + consistent-hashing` groups populated from all imported subscriptions (new provider nodes join automatically):
+  - `duckduckgo.com` → `search-sg`
+  - `brave.com` / `search.brave.com` / `api.github.com` / `githubusercontent.com` → `search-jp`
+  - `mojeek.com` / `qwant.com` / `crossref.org` / `crates.io` / `packagist.org` → `search-eu`
+  - `yandex.com` / `startpage.com` / `stackoverflow.com` / `stackexchange.com` / `arxiv.org` / `semanticscholar.org` / `pubmed.ncbi.nlm.nih.gov` / `pypi.org` → `search-us`
+  - `npmjs.com` / `npmjs.org` → `search-sg`
+  - Chinese engines and domestic sites (`cn.bing.com`, `so.com`, `sogou.com`, `baidu.com`, `*.cn`, etc.) use `DIRECT`; other fetched domains use the `search-default` hashed load-balance group.
+- Subscriptions persist in `/data/mcp/proxy-core/subscriptions.json`. The console "Settings → 抓取代理" tab supports adding/removing/editing/enabling subscriptions, node counts and update times, manual refresh, and per-group viewing of IP groups (nodes, liveness, latency, provider and current node). Saving writes `reload.request` and the supervisor reloads meow automatically. Meow's read-only controller API listens on `127.0.0.1:29485` (`PROXY_CORE_API_PORT`).
+- Consistent hashing pins each domain to one node for session stability while spreading engines across nodes/subscriptions; meow handles node health and subscription refresh. The supervisor restarts meow on crash and stops it on shutdown.
 
 ## MCP tools
 
@@ -161,10 +190,17 @@ Unified final response (also used as the `done` event payload):
 - Always present: `queries`, `requested_filters`, `applied_filters`, `unsupported_filters`, `per_query`, `results`, `page_size`, `has_more`, `total_available`, `engines`, `duplicates`, `diagnostics`, `timings` (`cache_ms`/`rustxng_ms`/`total_ms`), `cache_status`, `stale`, `from_cache`, `warnings`.
 - Each result always contains `query_index`, `rank`, `score`, `title`, `url`, `snippet`, `engine`, `engines`, `published_date` (`YYYY-MM-DD` or `null`). Results are sorted by `(query_index, rank)`; `rank` starts at 1 for each query and scores are only comparable within one query.
 - `per_query[i]` contains `query_index`, `query`, `result_count`, `timings`, `diagnostics`, `warnings`, `cache_status`, `stale` (and optional `error`).
-- `diagnostics.code` is one of `ok`, `no_match`, `filtered_out`, `all_engines_failed`, `rate_limited`, `unsupported_combination`, `empty_query`; it is never `ok` when `results` is empty. `diagnostics.dropped` separately counts `outside_time_range`, `unknown_date`, `duplicate`, `unsupported_filter`; `engines_failed` lists failed engines; `unsupported_filters` explains every unsupported filter.
+- `diagnostics.code` is one of `ok`, `no_match`, `filtered_out`, `all_engines_failed`, `rate_limited`, `unsupported_combination`, `empty_query`; it is never `ok` when `results` is empty. `diagnostics.dropped` separately counts `outside_time_range`, `unknown_date`, `duplicate`, `unsupported_filter`, `low_relevance`, `adult`, `ad`; `engines_failed` lists failed engines; `unsupported_filters` explains every unsupported filter.
 - `engines` contains `requested`, `selected`, `succeeded`, `contributed`, and `stats` (`name`, `status` = `ok|timeout|error|rate_limited|skipped`, `ms`, `returned`, `kept`).
 - Optional `max_tokens` applies an approximate token budget to the response results; excess results are trimmed from the end with a warning (diagnostics becomes `filtered_out` if all results are trimmed).
+- Exa downstream: enabled by default through Exa's free keyless hosted MCP (`web_search_exa` at `https://mcp.exa.ai/mcp`), queried concurrently with RustXNG and merged through the normal dedupe/relevance/cache pipeline. Tune count/timeout/interval with `EXA_*` env vars; HTTP 429 enters a 60s cooldown without failing the search.
+- Query tips: for hardware/technical questions prefer concise English keywords (e.g. `MI50 amber LED Instinct`, `X99 Q-code b4`) together with `categories=["it"]` or `["general","it"]`; Chinese community questions can use Chinese keywords. `cnbing` and `360search` belong to both `general` and `it`, so `categories=["it"]` includes those Chinese engines plus GitHub/Stack Overflow technical engines.
+- Optional two-stage content enrichment: `content="none"|"highlight"|"full"` (default `none`), `content_chars`, `content_top_k`. `highlight` fetches the top N results (default 5) over static HTTP with readability main-content extraction/cleaning and truncates to `content_chars` (default 800); `full` returns cleaned full-page Markdown for the top N results (default 3, default cap 12000 chars) and only falls back to Obscura rendering when static HTTP content is missing or a JS shell. When enabled each matched `SearchResult` gains an optional `content` field; the default `none` response is unchanged. Content mode/chars/top_k are part of the cache key.
 - Dedupe normalizes URLs (fragment, `www.`, trailing `/`) and arXiv versions (`1707.01378` vs `1707.01378v1`), keeping the highest-scoring result and counting merged entries in `duplicates`.
+- Relevance reranking combines BM25 (title-weighted over title/snippet/URL) with query-term coverage, exact-phrase bonuses and ASCII model/brand bonuses; results without any meaningful query-term match (or missing a distinctive model term such as `MI50`, `X99`, `rb`) are dropped and counted in `diagnostics.dropped.low_relevance`. Chinese queries use CJK bigrams as BM25 terms.
+- Cached payloads carry a quality version marker, so ranking/engine policy upgrades invalidate old cache entries and trigger a fresh search.
+- A safety layer removes adult/porn domains and keywords plus gambling/scam spam (`dropped.adult`) and labeled ads, sponsored content or ad-redirect domains (`dropped.ad`); `safesearch` defaults to `2` (strict). Pass `safesearch: 0` to disable adult/spam filtering for intentional queries (Bing `adlt` maps `0/1/2` to off/moderate/strict), or `1` to filter adult/spam only; ad filtering remains enabled at every level.
+- Results without any meaningful query-term match or missing a distinctive model term such as `MI50`/`X99`/`rb` are dropped and counted in `dropped.low_relevance`.
 - `applied_filters` only contains filters truly enforced for the selected engines; unsupported filters appear only in `unsupported_filters` with diagnostics details. `time_range` drops out-of-range and date-unknown results and records both counts.
 - Cache entries store diagnostics, engine stats and warnings and are returned verbatim on hit (`cache_status: "hit"`, `from_cache: true`, warnings preserved). Batch partial hits use `cache_status: "mixed"` with per-query statuses.
 - Similar cache hits emit an incremental `partial` event with cached results, then refresh from upstream and supplement with de-duplicated cached results (up to 20) before `done`.
@@ -212,9 +248,17 @@ Action-specific fields can be passed directly (`url`, `ref`, `selector`, `value`
 - `GET /cache/fetches`, `GET /cache/logs`, `GET /cache/health`
 - `GET|PUT /cache/settings`
 - `GET|PUT|DELETE /cache/searxng/engines` (RustXNG engine compatibility endpoint)
+- `GET|PUT /cache/proxy/subscriptions`, `POST /cache/proxy/subscriptions/refresh`, `GET /cache/proxy/groups`
 - `POST /search`, `POST /fetch`
 
-Mutating browser/API requests require a same-origin `Origin` header. The engine endpoint reads RustXNG `/config`, merges the bundled RustXNG engine catalog (178 entries: enabled defaults plus optional disabled engines such as Bing, in the `websearch-core` crate), persists overrides in `searxng-engine-overrides.json`, triggers a supervised RustXNG restart via a marker file, and reports apply status. Bing is enabled by default in `deploy/settings.yml`.
+Mutating browser/API requests require a same-origin `Origin` header. The engine endpoint reads RustXNG `/config`, merges the bundled RustXNG engine catalog (178 entries: enabled defaults plus optional disabled engines such as Bing, in the `websearch-core` crate), persists overrides in `searxng-engine-overrides.json`, triggers a supervised RustXNG restart via a marker file, and reports apply status. `deploy/settings.yml` uses a low-QPS, anti-ban configuration:
+
+- Default `general` uses `cnbing`, an XPath-based `360search`, `wikipedia`, `doc catalog` (the new RustXNG 1.4.1 official documentation catalog engine) and Exa; `categories=["it"]` selects `cnbing`, `360search`, `github`, `stack overflow`, `doc catalog` (5, plus Exa); `categories=["science"]` selects `arxiv`, `crossref`, `semantic scholar`, `pubmed` (4); `categories=["packages"]` selects `crates.io`, `npm`, `pypi`, `packagist` (4).
+- Engines blocked/rate-limited by the current egress IP (`duckduckgo`, `brave`, `mojeek`, `yandex`, `qwant`, `quark`) stay enabled but move to the `web` category, so default queries do not repeatedly trigger CAPTCHAs; they are queried only with explicit `categories=["web"]` or `engines=[...]`.
+- Disabled noise: `mdn`, `wiby`, `mwmbl`, Wikipedia entities/any-words, `wikidata`, `wikispecies`, `repology`, `europepmc`, `hex`, `rubygems`, `e-gov laws`, `www.bing.com`. RustXNG 1.4.1 removed the old built-in `baidu`/`sogou`/`360search` engine types, so `360search` is now a custom XPath engine and `baidu`/`sogou` are no longer configured.
+- Anti-ban settings: `search.timeout_limit=3.0`; `ban_time_on_fail=300`, `max_ban_time_on_fail=3600`; `suspended_times` suspend CAPTCHA/Access denied for 7200s, Too many requests for 1800s, Timeout for 300s; `outgoing.host_spacing_ms=1200` with 1800ms for Bing/360/Sogou and 3000ms for sensitive hosts; `outgoing.retries=0` so failed requests are never immediately retried. Service-side `SEARCH_CONCURRENCY=2` caps concurrency and `SEARCH_MIN_INTERVAL_MS=1000` spaces upstream starts; the breaker uses reason-aware cooldowns (CAPTCHA/denied 1 hour+, timeout 180s+, max 6 hours) and respects RustXNG's remaining suspension time.
+- Long cache reuse is default (720h TTL), so repeated queries hit cache instead of upstream. If a Brave Search API key is configured later, prefer the official API engine to avoid spending IP reputation.
+- RustXNG 1.4.1 has no working Google/Startpage/Reddit/YouTube/ArchWiki engine type, and those pages require JS or hit anti-bot challenges through the proxy. `safesearch` is enforced by the service-side content filter across all results.
 
 ## Storage backends and backups
 

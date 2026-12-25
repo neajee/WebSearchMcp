@@ -12,4 +12,7 @@ serde_json.workspace = true
 url.workspace = true
 tokio.workspace = true
 websearch-core = { path = "../core" }
+websearch-fetch = { path = "../fetch" }
+wreq.workspace = true
+wreq-util.workspace = true
 websearch-storage = { path = "../storage" }

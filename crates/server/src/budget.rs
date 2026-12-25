@@ -5,7 +5,8 @@ fn result_tokens(item: &Value) -> usize {
     let title = item.get("title").and_then(Value::as_str).unwrap_or("");
     let url = item.get("url").and_then(Value::as_str).unwrap_or("");
     let snippet = item.get("snippet").and_then(Value::as_str).unwrap_or("");
-    estimate_tokens(&format!("{title}\n{url}\n{snippet}"))
+    let content = item.get("content").and_then(Value::as_str).unwrap_or("");
+    estimate_tokens(&format!("{title}\n{url}\n{snippet}\n{content}"))
 }
 
 /// Apply an optional max_tokens context budget to a search response in place.

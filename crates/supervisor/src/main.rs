@@ -62,6 +62,17 @@ fn set_engine_status(path: &Path, status: &str, error: Option<&str>) {
     );
 }
 
+fn set_proxy_core_status(path: &Path, status: &str, error: Option<&str>) {
+    atomic_json(
+        path,
+        &json!({
+            "status": status,
+            "updated_at": now_iso(),
+            "error": error,
+        }),
+    );
+}
+
 fn read_overrides(path: &Path) -> BTreeMap<String, bool> {
     let mut result = BTreeMap::new();
     let Ok(text) = fs::read_to_string(path) else {
@@ -356,7 +367,60 @@ fn main() {
             .unwrap_or_else(|| "/opt/websearch/websearch-mcp".to_string())
     });
 
-    let outbound_proxy = env_value("OUTBOUND_PROXY", "");
+    let proxy_core_port = env_u16("PROXY_CORE_PORT", websearch_core::proxy::DEFAULT_PROXY_CORE_PORT);
+    let proxy_core_api_port = env_u16(
+        "PROXY_CORE_API_PORT",
+        websearch_core::proxy::DEFAULT_PROXY_CORE_API_PORT,
+    );
+    let proxy_core_data_dir = websearch_core::proxy::data_dir_from_env();
+    let proxy_subscriptions = websearch_core::proxy::load_subscriptions(&proxy_core_data_dir);
+    if !proxy_subscriptions.is_empty()
+        && !websearch_core::proxy::subscriptions_path(&proxy_core_data_dir).exists()
+    {
+        let _ = websearch_core::proxy::save_subscriptions(&proxy_core_data_dir, &proxy_subscriptions);
+    }
+    let proxy_core_active = proxy_subscriptions.iter().any(|item| item.enabled);
+    let proxy_core_status = websearch_core::proxy::status_path(&proxy_core_data_dir);
+    let mut proxy_core_service: Option<Service> = None;
+    let mut proxy_core_command: Option<Vec<String>> = None;
+    if proxy_core_active {
+        let core_bin = env_value("PROXY_CORE_BIN", "/opt/meow/meow");
+        let core_config = websearch_core::proxy::core_config_path(&proxy_core_data_dir);
+        if let Err(error) = websearch_core::proxy::write_proxy_core_config(
+            &proxy_core_data_dir,
+            proxy_core_port,
+            proxy_core_api_port,
+        ) {
+            set_proxy_core_status(&proxy_core_status, "error", Some(&error));
+            eprintln!("[supervisor] failed to write proxy core config: {}", error);
+            std::process::exit(1);
+        }
+        let command = vec![
+            core_bin,
+            "-d".to_string(),
+            proxy_core_data_dir.to_string_lossy().to_string(),
+            "-f".to_string(),
+            core_config.to_string_lossy().to_string(),
+        ];
+        let service = Service::spawn("proxy-core", command.clone(), Vec::new(), None);
+        if !wait_port(proxy_core_port, Duration::from_secs(25)) {
+            set_proxy_core_status(
+                &proxy_core_status,
+                "error",
+                Some("proxy core failed to listen"),
+            );
+            eprintln!("[supervisor] proxy-core failed to listen on port {}; refusing direct egress", proxy_core_port);
+            std::process::exit(1);
+        }
+        set_proxy_core_status(&proxy_core_status, "applied", None);
+        proxy_core_service = Some(service);
+        proxy_core_command = Some(command);
+    }
+    let outbound_proxy = if proxy_core_active {
+        format!("http://127.0.0.1:{}", proxy_core_port)
+    } else {
+        env_value("OUTBOUND_PROXY", "")
+    };
     let mut rustxng_env: Vec<(String, String)> = Vec::new();
     if !outbound_proxy.is_empty() {
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
@@ -420,7 +484,11 @@ fn main() {
         }
     }
 
-    let proxies = obscura_proxies();
+    let proxies = if proxy_core_active {
+        vec![outbound_proxy.clone()]
+    } else {
+        obscura_proxies()
+    };
     let obscura_env = |extra_nav: Option<u64>| -> Vec<(String, String)> {
         let mut values: Vec<(String, String)> = Vec::new();
         let keys_to_remove = [
@@ -514,10 +582,58 @@ fn main() {
             "/data/mcp/search.sqlite3".to_string(),
         ));
     }
+    if proxy_core_active {
+        for key in ["OUTBOUND_PROXY", "FETCH_PROXIES", "OBSCURA_PROXY"] {
+            mcp_env.push((key.to_string(), outbound_proxy.clone()));
+        }
+    }
     let mut mcp = Service::spawn("websearch-mcp", vec![mcp_bin], mcp_env, None);
     set_engine_status(&engine_status, "applied", None);
 
     while !STOP_REQUESTED.load(Ordering::SeqCst) {
+        if proxy_core_active
+            && websearch_core::proxy::reload_request_path(&proxy_core_data_dir).exists()
+        {
+            let _ = fs::remove_file(websearch_core::proxy::reload_request_path(&proxy_core_data_dir));
+            set_proxy_core_status(&proxy_core_status, "reloading", None);
+            match websearch_core::proxy::write_proxy_core_config(
+                &proxy_core_data_dir,
+                proxy_core_port,
+                proxy_core_api_port,
+            ) {
+                Ok(()) => {
+                    if let Some(service) = proxy_core_service.as_mut() {
+                        service.stop();
+                    }
+                    if let Some(command) = proxy_core_command.as_ref() {
+                        let service = Service::spawn("proxy-core", command.clone(), Vec::new(), None);
+                        if wait_port(proxy_core_port, Duration::from_secs(20)) {
+                            set_proxy_core_status(&proxy_core_status, "applied", None);
+                        } else {
+                            set_proxy_core_status(
+                                &proxy_core_status,
+                                "error",
+                                Some("proxy core did not restart in time"),
+                            );
+                        }
+                        proxy_core_service = Some(service);
+                    }
+                }
+                Err(error) => {
+                    set_proxy_core_status(&proxy_core_status, "error", Some(&error));
+                    eprintln!("[supervisor] proxy core reload failed: {}", error);
+                }
+            }
+        }
+        if let (Some(service), Some(command)) =
+            (proxy_core_service.as_mut(), proxy_core_command.as_ref())
+        {
+            if service.exited() {
+                eprintln!("[supervisor] proxy-core exited; restarting");
+                *service = Service::spawn("proxy-core", command.clone(), Vec::new(), None);
+                let _ = wait_port(proxy_core_port, Duration::from_secs(10));
+            }
+        }
         if rustxng.exited() {
             eprintln!("[supervisor] rustxng exited; restarting");
             rustxng = Service::spawn("rustxng", rustxng_command(), rustxng_env.clone(), None);
@@ -571,7 +687,11 @@ fn main() {
     mcp.stop();
     rustxng.stop();
     browser.stop();
+    if let Some(mut service) = proxy_core_service.take() {
+        service.stop();
+    }
     for (_, _, service) in &mut renderers {
         service.stop();
     }
 }
+

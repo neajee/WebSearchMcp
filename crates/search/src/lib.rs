@@ -1,5 +1,7 @@
 pub mod breaker;
+pub mod content;
 pub mod engine_meta;
+pub mod exa;
 pub mod quality;
 pub mod rustxng;
 
@@ -7,8 +9,8 @@ use chrono::{Duration, NaiveDate, SecondsFormat, Utc};
 use engine_meta::{analyze_filters, requested_filters_json, EngineCatalog};
 use futures::future::join_all;
 use quality::{
-    clean_and_rank, dedupe_url_key, filter_by_time_range, normalize_published_dates,
-    rerank_by_query_relevance,
+    clean_and_rank, dedupe_url_key, filter_blocked_content, filter_by_time_range,
+    filter_low_relevance, normalize_published_dates, rerank_by_query_relevance,
 };
 pub use rustxng::RustXngClient;
 use rustxng::RustXngSearch;
@@ -20,8 +22,10 @@ use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 use websearch_core::logging::ServiceLogger;
 use websearch_core::models::{
-    CacheEntryRow, Diagnostics, DroppedCounts, EngineStat, EnginesSummary, SearchResult,
+    CacheEntryRow, ContentOptions, Diagnostics, DroppedCounts, EngineStat, EnginesSummary,
+    SearchResult,
 };
+use websearch_fetch::FetchService;
 use websearch_core::ranking::{jaccard, normalize_query, sequence_similarity, tokens};
 use websearch_core::runtime_settings::SettingsStore;
 use websearch_core::url_utils::query_key;
@@ -32,6 +36,9 @@ pub const MAX_CONCURRENT_QUERIES: usize = 5;
 pub const MAX_BATCH_QUERIES: usize = MAX_CONCURRENT_QUERIES;
 const MAX_RESULTS_WINDOW: usize = 200;
 const MAX_MERGED_RESULTS: usize = PAGE_SIZE * 2;
+/// Bump when ranking/relevance or engine defaults change so older cached
+/// payloads are ignored instead of served with obsolete quality.
+const CACHE_QUALITY_VERSION: u64 = 7;
 
 pub type EventSender = UnboundedSender<(String, Value)>;
 
@@ -86,6 +93,11 @@ pub struct SearchService {
     pub rustxng: RustXngClient,
     pub settings: Arc<SettingsStore>,
     pub logger: ServiceLogger,
+    pub fetch: FetchService,
+    pub upstream_semaphore: Arc<tokio::sync::Semaphore>,
+    pub upstream_spacing: Arc<tokio::sync::Mutex<tokio::time::Instant>>,
+    pub search_min_interval_ms: u64,
+    pub exa: exa::ExaClient,
 }
 
 fn value_string(value: &Option<String>) -> Option<String> {
@@ -104,10 +116,17 @@ fn filters_json(
     time_range: &Option<String>,
     language: &Option<String>,
     safesearch: i64,
+    content: ContentOptions,
 ) -> Value {
     let mut value = requested_filters_json(categories, engines, language, time_range, safesearch);
     if let Some(map) = value.as_object_mut() {
         map.insert("pageno".to_string(), json!(pageno.max(1)));
+        map.insert(
+            "content".to_string(),
+            json!(content.mode.as_str()),
+        );
+        map.insert("content_chars".to_string(), json!(content.content_chars));
+        map.insert("content_top_k".to_string(), json!(content.top_k));
     }
     value
 }
@@ -143,12 +162,39 @@ fn filters_match(row_filters: &Value, filters: &Value) -> bool {
         .and_then(Value::as_i64)
         .unwrap_or(1)
         == filters.get("pageno").and_then(Value::as_i64).unwrap_or(1);
+    let content_match = row_filters
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or("none")
+        == filters
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("none");
+    let content_chars_match = row_filters
+        .get("content_chars")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        == filters
+            .get("content_chars")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+    let content_top_k_match = row_filters
+        .get("content_top_k")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        == filters
+            .get("content_top_k")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
     categories_match
         && engines_match
         && language_match
         && time_range_match
         && safesearch_match
         && pageno_match
+        && content_match
+        && content_chars_match
+        && content_top_k_match
 }
 
 fn ttl_hours(
@@ -210,6 +256,11 @@ fn cache_payload_current(row: &CacheEntryRow) -> bool {
             .get("applied_filters")
             .and_then(|value| value.get("pageno"))
             .is_some()
+        && row
+            .payload
+            .get("cache_quality_version")
+            .and_then(Value::as_u64)
+            == Some(CACHE_QUALITY_VERSION)
 }
 
 fn result_engine_names(item: &SearchResult) -> Vec<String> {
@@ -510,15 +561,24 @@ fn build_single_diagnostics(
     if total_available == 0 || result_count == 0 {
         if total_available == 0
             && raw_count > 0
-            && (dropped.outside_time_range + dropped.unknown_date + dropped.duplicate) > 0
+            && (dropped.outside_time_range
+                + dropped.unknown_date
+                + dropped.duplicate
+                + dropped.low_relevance
+                + dropped.adult
+                + dropped.ad)
+                > 0
         {
             return Diagnostics {
                 code: "filtered_out".to_string(),
                 explanation: format!(
-                    "All {} upstream result(s) were filtered out: {} outside time_range, {} unknown date, {} duplicate(s).{unsupported_note}",
+                    "All {} upstream result(s) were filtered out: {} outside time_range, {} unknown date, {} low relevance, {} adult/spam, {} ad, {} duplicate(s).{unsupported_note}",
                     raw_count,
                     dropped.outside_time_range,
                     dropped.unknown_date,
+                    dropped.low_relevance,
+                    dropped.adult,
+                    dropped.ad,
                     dropped.duplicate
                 ),
                 dropped,
@@ -614,6 +674,9 @@ fn batch_diagnostics(per_query: &[PerQueryResult], result_count: usize) -> Diagn
         dropped.unknown_date += item.diagnostics.dropped.unknown_date;
         dropped.duplicate += item.diagnostics.dropped.duplicate;
         dropped.unsupported_filter += item.diagnostics.dropped.unsupported_filter;
+        dropped.low_relevance += item.diagnostics.dropped.low_relevance;
+        dropped.adult += item.diagnostics.dropped.adult;
+        dropped.ad += item.diagnostics.dropped.ad;
         for name in &item.diagnostics.engines_failed {
             if !engines_failed
                 .iter()
@@ -865,7 +928,17 @@ impl SearchService {
         safesearch: i64,
     ) -> Value {
         self.web_search_with_events(
-            query, categories, engines, pageno, time_range, language, safesearch, 0, None, true,
+            query,
+            categories,
+            engines,
+            pageno,
+            time_range,
+            language,
+            safesearch,
+            ContentOptions::default(),
+            0,
+            None,
+            true,
         )
         .await
     }
@@ -880,6 +953,7 @@ impl SearchService {
         time_range: Option<String>,
         language: Option<String>,
         safesearch: i64,
+        content: ContentOptions,
         query_index: usize,
         events: Option<EventSender>,
         emit_start: bool,
@@ -896,6 +970,7 @@ impl SearchService {
             &time_range,
             &language,
             safesearch,
+            content,
         );
         if emit_start {
             emit_event(&events, "start", json!({"queries": [trimmed]}));
@@ -1009,10 +1084,31 @@ impl SearchService {
         }
 
         let cache_lookup_ms = cache_started.elapsed().as_millis() as u64;
-        let catalog = match self.rustxng.config().await {
+        let mut catalog = match self.rustxng.config().await {
             Ok(config) => EngineCatalog::from_config(&config),
             Err(_) => EngineCatalog::default(),
         };
+        if self.exa.enabled()
+            && !catalog
+                .engines
+                .iter()
+                .any(|engine| engine.name.eq_ignore_ascii_case("exa"))
+        {
+            catalog.engines.push(engine_meta::EngineMeta {
+                name: "exa".to_string(),
+                enabled: true,
+                categories: vec![
+                    "general".to_string(),
+                    "web".to_string(),
+                    "it".to_string(),
+                    "science".to_string(),
+                ],
+                paging: false,
+                language_support: true,
+                time_range_support: false,
+                safesearch: false,
+            });
+        }
         let analysis = analyze_filters(
             &catalog,
             &categories,
@@ -1096,8 +1192,24 @@ impl SearchService {
             return serde_json::to_value(response).unwrap_or(Value::Null);
         }
 
-        let base_engines = analysis.selected_engines.clone();
-        let (allowed_engines, skipped_engines) = self.rustxng.filter_engines(&base_engines);
+        let selected_engines = analysis.selected_engines.clone();
+        let rustxng_base: Vec<String> = selected_engines
+            .iter()
+            .filter(|engine| engine.as_str() != "exa")
+            .cloned()
+            .collect();
+        let exa_selected = selected_engines.iter().any(|engine| engine == "exa");
+        let (allowed_rust, skipped_rust) = self.rustxng.filter_engines(&rustxng_base);
+        let (allowed_exa, skipped_exa) = if exa_selected {
+            self.rustxng.filter_engines(&["exa".to_string()])
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mut skipped_engines = skipped_rust;
+        skipped_engines.extend(skipped_exa.iter().cloned());
+        let exa_allowed = allowed_exa.iter().any(|engine| engine == "exa");
+        let effective_engines = allowed_rust;
+        let run_rustxng = !rustxng_base.is_empty() && !effective_engines.is_empty();
         let mut breaker_warnings = Vec::new();
         if !skipped_engines.is_empty() {
             breaker_warnings.push(format!(
@@ -1105,44 +1217,214 @@ impl SearchService {
                 skipped_engines.join(", ")
             ));
         }
-        let effective_engines = if allowed_engines.is_empty() {
-            base_engines.clone()
-        } else {
-            allowed_engines
-        };
-        let search_engines = if effective_engines.is_empty() {
-            None
-        } else {
+        if !run_rustxng && !exa_allowed && !selected_engines.is_empty() {
+            let message = format!(
+                "All selected engines are cooling down after recent failures: {}",
+                skipped_engines.join(", ")
+            );
+            let mut response_warnings = analysis.warnings.clone();
+            response_warnings.extend(breaker_warnings.clone());
+            response_warnings.push(message.clone());
+            let timings = SearchTimings {
+                cache_ms: cache_lookup_ms,
+                rustxng_ms: 0,
+                total_ms: started.elapsed().as_millis() as u64,
+            };
+            let engines = error_engines_summary(
+                &requested_engines,
+                &selected_engines,
+                &skipped_engines,
+                "skipped",
+                0,
+            );
+            let dropped = DroppedCounts {
+                unsupported_filter: unsupported_filters.len(),
+                ..Default::default()
+            };
+            let diagnostics = build_single_diagnostics(
+                0,
+                0,
+                0,
+                dropped,
+                &unsupported_filters,
+                &unsupported_details,
+                &engines,
+                Some(&message),
+                None,
+                false,
+            );
+            let response = SearchResponse {
+                query: trimmed.to_string(),
+                queries: vec![trimmed.to_string()],
+                requested_filters: analysis.requested_filters,
+                applied_filters: analysis.applied_filters,
+                unsupported_filters,
+                per_query: vec![PerQueryResult {
+                    query_index,
+                    query: trimmed.to_string(),
+                    result_count: 0,
+                    timings: timings.clone(),
+                    diagnostics: diagnostics.clone(),
+                    warnings: response_warnings.clone(),
+                    cache_status: "miss".to_string(),
+                    stale: false,
+                    error: Some(message),
+                }],
+                results: Vec::new(),
+                page_size: PAGE_SIZE,
+                has_more: false,
+                total_available: 0,
+                engines: engines.clone(),
+                duplicates: 0,
+                diagnostics: diagnostics.clone(),
+                timings,
+                cache_status: "miss".to_string(),
+                stale: false,
+                from_cache: false,
+                warnings: response_warnings,
+                error: Some(diagnostics.explanation.clone()),
+            };
+            emit_engine_events(&events, query_index, &engines);
+            emit_event(
+                &events,
+                "error",
+                json!({"code": diagnostics.code, "message": diagnostics.explanation}),
+            );
+            let _ = self
+                .db
+                .record_cache_miss(trimmed, "breaker_open", &["circuit".to_string()])
+                .await;
+            return serde_json::to_value(response).unwrap_or(Value::Null);
+        }
+        let search_engines = if run_rustxng {
             Some(effective_engines)
+        } else {
+            None
         };
         let fetch_limit = ((pageno as usize) * PAGE_SIZE)
             .max(50)
             .min(MAX_RESULTS_WINDOW);
         let upstream_started = Instant::now();
-        let upstream = self
-            .rustxng
-            .search(
-                trimmed,
-                categories.clone(),
-                search_engines,
-                1,
-                time_range.as_deref(),
-                language.as_deref(),
-                safesearch,
-                fetch_limit,
-            )
-            .await;
+        let rust_future = async {
+            if !run_rustxng {
+                return Ok(RustXngSearch::default());
+            }
+            let _upstream_permit = self.upstream_semaphore.acquire().await.ok();
+            if self.search_min_interval_ms > 0 {
+                let mut next = self.upstream_spacing.lock().await;
+                let now = tokio::time::Instant::now();
+                if *next > now {
+                    tokio::time::sleep_until(*next).await;
+                }
+                *next = tokio::time::Instant::now()
+                    + std::time::Duration::from_millis(self.search_min_interval_ms);
+            }
+            self.rustxng
+                .search(
+                    trimmed,
+                    categories.clone(),
+                    search_engines,
+                    1,
+                    time_range.as_deref(),
+                    language.as_deref(),
+                    safesearch,
+                    fetch_limit,
+                )
+                .await
+        };
+        let exa_future = async {
+            if !exa_allowed {
+                return None;
+            }
+            let started = Instant::now();
+            let result = self.exa.search(trimmed, fetch_limit).await;
+            Some((result, started.elapsed().as_millis() as i64))
+        };
+        let (mut upstream, exa_outcome) = tokio::join!(rust_future, exa_future);
         let upstream_ms = upstream_started.elapsed().as_millis() as u64;
+
+        let mut exa_results = Vec::new();
+        let mut exa_error: Option<String> = None;
+        let mut exa_ok = false;
+        if let Some((result, exa_ms)) = exa_outcome {
+            match result {
+                Ok(items) => {
+                    exa_ok = true;
+                    self.db
+                        .record_engine_call("exa", true, exa_ms, false, None)
+                        .await;
+                    exa_results = items;
+                }
+                Err(error) => {
+                    self.db
+                        .record_engine_call("exa", false, exa_ms, false, Some(&error))
+                        .await;
+                    self.logger.log(
+                        "WARNING",
+                        "web_search_mcp.search",
+                        "exa search failed",
+                        Some("search.exa_failed"),
+                        json!({"error": error.chars().take(300).collect::<String>()}),
+                    );
+                    exa_error = Some(error);
+                }
+            }
+        }
 
         let mut warnings = analysis.warnings.clone();
         warnings.extend(breaker_warnings);
         let created_at = Utc::now();
 
+        let mut rustxng_pre_failed = false;
+        let mut rustxng_pre_error: Option<String> = None;
+        if upstream.is_err() && exa_ok {
+            let error = upstream.err().unwrap_or_default();
+            self.db
+                .record_engine_call("rustxng", false, upstream_ms as i64, false, Some(&error))
+                .await;
+            self.logger.log(
+                "WARNING",
+                "web_search_mcp.search",
+                "rustxng search failed; exa fallback used",
+                Some("search.upstream_failed"),
+                json!({"error_type": "RustXngError"}),
+            );
+            let mut fallback = RustXngSearch::default();
+            fallback.results = std::mem::take(&mut exa_results);
+            for engine in &rustxng_base {
+                if skipped_engines
+                    .iter()
+                    .any(|skipped| skipped.eq_ignore_ascii_case(engine))
+                {
+                    continue;
+                }
+                fallback
+                    .unresponsive_engines
+                    .push((engine.clone(), error.clone()));
+            }
+            rustxng_pre_failed = true;
+            rustxng_pre_error = Some(error);
+            upstream = Ok(fallback);
+        }
+        if let Some(error) = &rustxng_pre_error {
+            warnings.push(format!(
+                "RustXNG search failed; returning Exa results only: {error}"
+            ));
+        }
+
         let upstream = match upstream {
-            Ok(result) => {
-                self.db
-                    .record_engine_call("rustxng", true, upstream_ms as i64, false, None)
-                    .await;
+            Ok(mut result) => {
+                if !rustxng_pre_failed {
+                    self.db
+                        .record_engine_call("rustxng", true, upstream_ms as i64, false, None)
+                        .await;
+                }
+                if !exa_results.is_empty() {
+                    result.results.extend(exa_results);
+                }
+                if let Some(error) = exa_error {
+                    result.unresponsive_engines.push(("exa".to_string(), error));
+                }
                 result
             }
             Err(error) => {
@@ -1372,10 +1654,35 @@ impl SearchService {
         let now = Utc::now();
         let (mut cleaned, duplicates) = clean_and_rank(raw_results, query_index);
         normalize_published_dates(&mut cleaned, now);
+        let blocked_outcome = filter_blocked_content(cleaned, safesearch);
+        cleaned = blocked_outcome.results;
+        if blocked_outcome.dropped_adult > 0 {
+            warnings.push(format!(
+                "Safety filter removed {} adult/porn or spam result(s).",
+                blocked_outcome.dropped_adult
+            ));
+        }
+        if blocked_outcome.dropped_ad > 0 {
+            warnings.push(format!(
+                "Safety filter removed {} advertising result(s).",
+                blocked_outcome.dropped_ad
+            ));
+        }
         rerank_by_query_relevance(&mut cleaned, trimmed);
+        let relevance_outcome = filter_low_relevance(cleaned, trimmed);
+        cleaned = relevance_outcome.results;
+        let low_relevance_dropped = relevance_outcome.dropped;
+        if low_relevance_dropped > 0 {
+            warnings.push(format!(
+                "Filtered {low_relevance_dropped} low-relevance result(s) that did not match query terms."
+            ));
+        }
         let mut dropped = DroppedCounts {
             duplicate: duplicates,
             unsupported_filter: unsupported_filters.len(),
+            low_relevance: low_relevance_dropped,
+            adult: blocked_outcome.dropped_adult,
+            ad: blocked_outcome.dropped_ad,
             ..Default::default()
         };
         if let Some(range) = value_string(&time_range) {
@@ -1399,7 +1706,12 @@ impl SearchService {
                 ));
             }
         }
-        let fresh_used_engines = used_engines_from(&cleaned);
+        let mut fresh_used_engines = used_engines_from(&cleaned);
+        if exa_ok {
+            fresh_used_engines.push("exa".to_string());
+            fresh_used_engines.sort();
+            fresh_used_engines.dedup();
+        }
         self.rustxng.record_engine_outcomes(
             &unresponsive_engines,
             &suspended_engines,
@@ -1472,6 +1784,21 @@ impl SearchService {
         for (index, item) in final_results.iter_mut().enumerate() {
             item.query_index = query_index;
             item.rank = index + 1;
+        }
+        if content.mode != websearch_core::models::ContentMode::None {
+            let report = crate::content::enrich_results(&self.fetch, &mut final_results, content).await;
+            if report.attempted > 0 {
+                if report.failed > 0 {
+                    warnings.push(format!(
+                        "content={} fetched {}/{} result(s) ({} failed, {} ms).",
+                        content.mode.as_str(),
+                        report.succeeded,
+                        report.attempted,
+                        report.failed,
+                        report.ms
+                    ));
+                }
+            }
         }
         dropped.duplicate = final_duplicates;
         let response_total_available = total_available.max(final_results.len());
@@ -1548,6 +1875,10 @@ impl SearchService {
                     "cache_status".to_string(),
                     Value::String("miss".to_string()),
                 );
+                map.insert(
+                    "cache_quality_version".to_string(),
+                    Value::Number(CACHE_QUALITY_VERSION.into()),
+                );
             }
             let row = CacheEntryRow {
                 cache_key: key.clone(),
@@ -1593,7 +1924,15 @@ impl SearchService {
         safesearch: i64,
     ) -> Value {
         self.web_search_many_with_events(
-            queries, categories, engines, pageno, time_range, language, safesearch, None,
+            queries,
+            categories,
+            engines,
+            pageno,
+            time_range,
+            language,
+            safesearch,
+            ContentOptions::default(),
+            None,
         )
         .await
     }
@@ -1608,6 +1947,7 @@ impl SearchService {
         time_range: Option<String>,
         language: Option<String>,
         safesearch: i64,
+        content: ContentOptions,
         events: Option<EventSender>,
     ) -> Value {
         let started = Instant::now();
@@ -1654,7 +1994,7 @@ impl SearchService {
                 let value = service
                     .web_search_with_events(
                         &query, categories, engines, paginated, time_range, language, safesearch,
-                        index, events, false,
+                        content, index, events, false,
                     )
                     .await;
                 serde_json::from_value::<SearchResponse>(value).ok()

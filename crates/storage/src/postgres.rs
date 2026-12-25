@@ -224,9 +224,11 @@ impl PostgresStore {
                     status BIGINT,
                     elapsed_ms BIGINT NOT NULL,
                     proxy_port TEXT,
+                    proxy_route TEXT,
                     error_type TEXT,
                     created_at TEXT NOT NULL
                 );
+                ALTER TABLE fetch_events ADD COLUMN IF NOT EXISTS proxy_route TEXT;
                 CREATE INDEX IF NOT EXISTS idx_fetch_created_at ON fetch_events(created_at);
                 CREATE TABLE IF NOT EXISTS engine_health (
                     engine TEXT PRIMARY KEY,
@@ -867,13 +869,22 @@ impl Store for PostgresStore {
         status: Option<i64>,
         elapsed_ms: i64,
         proxy_port: Option<&str>,
+        proxy_route: Option<&str>,
         error_type: Option<&str>,
     ) {
         let _ = self
             .client
             .execute(
-                "INSERT INTO fetch_events (url, status, elapsed_ms, proxy_port, error_type, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
-                &[&url, &status, &elapsed_ms, &proxy_port, &error_type, &now_iso()],
+                "INSERT INTO fetch_events (url, status, elapsed_ms, proxy_port, proxy_route, error_type, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                &[
+                    &url,
+                    &status,
+                    &elapsed_ms,
+                    &proxy_port,
+                    &proxy_route,
+                    &error_type,
+                    &now_iso(),
+                ],
             )
             .await;
     }
@@ -921,7 +932,7 @@ impl Store for PostgresStore {
             .client
             .query(
                 &format!(
-                    "SELECT url, status, elapsed_ms, proxy_port, error_type, created_at
+                    "SELECT url, status, elapsed_ms, proxy_port, proxy_route, error_type, created_at
                      FROM fetch_events {where_sql} ORDER BY created_at DESC LIMIT ${limit_index} OFFSET ${offset_index}"
                 ),
                 params.as_slice(),
@@ -934,8 +945,9 @@ impl Store for PostgresStore {
                         status: row.get(1),
                         elapsed_ms: row.get(2),
                         proxy_port: row.get(3),
-                        error_type: row.get(4),
-                        created_at: row.get(5),
+                        proxy_route: row.get(4),
+                        error_type: row.get(5),
+                        created_at: row.get(6),
                     })
                     .collect()
             })

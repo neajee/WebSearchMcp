@@ -2,6 +2,73 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentMode {
+    #[default]
+    None,
+    Highlight,
+    Full,
+}
+
+impl ContentMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "none" | "" => Some(Self::None),
+            "highlight" => Some(Self::Highlight),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Highlight => "highlight",
+            Self::Full => "full",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContentOptions {
+    pub mode: ContentMode,
+    pub content_chars: usize,
+    pub top_k: usize,
+}
+
+impl Default for ContentOptions {
+    fn default() -> Self {
+        Self {
+            mode: ContentMode::None,
+            content_chars: 0,
+            top_k: 0,
+        }
+    }
+}
+
+impl ContentOptions {
+    pub fn from_parts(
+        mode: ContentMode,
+        content_chars: Option<usize>,
+        content_top_k: Option<usize>,
+    ) -> Self {
+        match mode {
+            ContentMode::None => Self::default(),
+            ContentMode::Highlight => Self {
+                mode,
+                content_chars: content_chars.unwrap_or(800).clamp(100, 20_000),
+                top_k: content_top_k.unwrap_or(5).clamp(1, 10),
+            },
+            ContentMode::Full => Self {
+                mode,
+                content_chars: content_chars.unwrap_or(12_000).clamp(500, 50_000),
+                top_k: content_top_k.unwrap_or(3).clamp(1, 10),
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchResult {
     pub title: String,
@@ -16,6 +83,8 @@ pub struct SearchResult {
     pub query_index: usize,
     #[serde(default)]
     pub rank: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -28,6 +97,12 @@ pub struct DroppedCounts {
     pub duplicate: usize,
     #[serde(default)]
     pub unsupported_filter: usize,
+    #[serde(default)]
+    pub low_relevance: usize,
+    #[serde(default)]
+    pub adult: usize,
+    #[serde(default)]
+    pub ad: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -78,6 +153,8 @@ pub struct FetchRecord {
     pub status: Option<i64>,
     pub elapsed_ms: i64,
     pub proxy_port: Option<String>,
+    #[serde(default)]
+    pub proxy_route: Option<String>,
     pub error_type: Option<String>,
     pub created_at: String,
 }
@@ -312,6 +389,8 @@ pub struct FetchItemResponse {
     pub cached_at: Option<String>,
     pub content_type: Option<String>,
     pub proxy_port: Option<String>,
+    #[serde(default)]
+    pub proxy_route: Option<String>,
     pub max_chars: usize,
     pub max_tokens: Option<usize>,
     pub truncated: bool,

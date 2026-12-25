@@ -315,7 +315,13 @@ pub async fn fetch_records(
     };
     let query = query_param(&params, "q", "");
     let status = query_param(&params, "status", "all");
-    let (total, items) = state.db.list_fetches(&query, &status, limit, offset).await;
+    let (total, mut items) = state.db.list_fetches(&query, &status, limit, offset).await;
+    for item in &mut items {
+        if item.proxy_route.is_none() && item.proxy_port.is_some() {
+            let (_, label) = websearch_core::proxy::resolve_proxy_route(&item.url);
+            item.proxy_route = Some(label.to_string());
+        }
+    }
     json_no_store(serde_json::json!({"total": total, "items": items}))
 }
 

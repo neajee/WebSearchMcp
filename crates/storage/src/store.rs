@@ -60,6 +60,7 @@ pub trait Store: Send + Sync {
         status: Option<i64>,
         elapsed_ms: i64,
         proxy_port: Option<&str>,
+        proxy_route: Option<&str>,
         error_type: Option<&str>,
     );
     async fn list_fetches(

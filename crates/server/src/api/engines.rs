@@ -133,8 +133,10 @@ pub async fn list_engines(State(state): State<Arc<AppState>>) -> Response {
                     live_shortcut.clone()
                 },
             ),
+            // RustXNG /config only lists enabled engines, so an engine absent
+            // from the live map is disabled unless the override file enabled it.
             None => (
-                overrides.get(&name).copied().unwrap_or(!engine.disabled),
+                overrides.get(&name).copied().unwrap_or(false),
                 engine.categories.clone(),
                 engine.shortcut.clone(),
             ),

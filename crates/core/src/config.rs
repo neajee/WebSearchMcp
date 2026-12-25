@@ -75,6 +75,18 @@ pub struct Config {
     pub render_enabled: bool,
     pub render_timeout_ms: u64,
     pub render_concurrency: usize,
+    pub search_concurrency: usize,
+    pub search_min_interval_ms: u64,
+    pub proxy_core_port: u16,
+    pub proxy_core_api_port: u16,
+    pub proxy_core_data_dir: PathBuf,
+    pub exa_enabled: bool,
+    pub exa_mcp_url: String,
+    pub exa_proxy: String,
+    pub exa_api_key: String,
+    pub exa_num_results: usize,
+    pub exa_timeout_ms: u64,
+    pub exa_min_interval_ms: u64,
     pub fetch_timeout: f64,
     pub fetch_proxy_timeout: f64,
     pub fetch_concurrency: usize,
@@ -174,6 +186,30 @@ impl Config {
             render_enabled: env_flag("RENDER_ENABLED", true),
             render_timeout_ms: env_u64("RENDER_TIMEOUT_MS", 8_000).max(500),
             render_concurrency: env_u64("RENDER_CONCURRENCY", 2).max(1) as usize,
+            search_concurrency: env_u64("SEARCH_CONCURRENCY", 2).clamp(1, 5) as usize,
+            search_min_interval_ms: env_u64("SEARCH_MIN_INTERVAL_MS", 1000),
+            proxy_core_port: env_u64(
+                "PROXY_CORE_PORT",
+                crate::proxy::DEFAULT_PROXY_CORE_PORT as u64,
+            )
+            .clamp(1, 65535) as u16,
+            proxy_core_api_port: env_u64(
+                "PROXY_CORE_API_PORT",
+                crate::proxy::DEFAULT_PROXY_CORE_API_PORT as u64,
+            )
+            .clamp(1, 65535) as u16,
+            proxy_core_data_dir: crate::proxy::data_dir_from_env(),
+            exa_enabled: env_flag("EXA_ENABLED", true),
+            exa_mcp_url: env::var("EXA_MCP_URL")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "https://mcp.exa.ai/mcp".to_string()),
+            exa_proxy: env::var("EXA_PROXY").unwrap_or_default(),
+            exa_api_key: env::var("EXA_API_KEY").unwrap_or_default(),
+            exa_num_results: env_u64("EXA_NUM_RESULTS", 8).clamp(1, 20) as usize,
+            exa_timeout_ms: env_u64("EXA_TIMEOUT_MS", 8_000).max(1_000),
+            exa_min_interval_ms: env_u64("EXA_MIN_INTERVAL_MS", 2_000),
             fetch_timeout: env_float("FETCH_TIMEOUT", 20.0),
             fetch_proxy_timeout: env_float("FETCH_PROXY_TIMEOUT", 2.0),
             fetch_concurrency: env_u64("FETCH_CONCURRENCY", 8).max(1) as usize,

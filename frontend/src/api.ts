@@ -4,6 +4,8 @@ import type {
   FetchResponse,
   LogsResponse,
   OverviewData,
+  ProxyGroupsResponse,
+  ProxySubscriptionsResponse,
   SearxngActionResponse,
   SearxngEnginesResponse,
   SettingsPayload,
@@ -85,6 +87,18 @@ export const cacheApi = {
     }),
   resetSearxngEngines: () =>
     request<SearxngActionResponse>('/cache/searxng/engines', { method: 'DELETE' }),
+  proxySubscriptions: () => request<ProxySubscriptionsResponse>('/cache/proxy/subscriptions'),
+  saveProxySubscriptions: (subscriptions: Array<{ name: string; url: string; enabled: boolean }>) =>
+    request<{ status: string; count: number }>('/cache/proxy/subscriptions', {
+      method: 'PUT',
+      body: { subscriptions },
+    }),
+  refreshProxySubscriptions: () =>
+    request<{ status: string }>('/cache/proxy/subscriptions/refresh', {
+      method: 'POST',
+      body: {},
+    }),
+  proxyGroups: () => request<ProxyGroupsResponse>('/cache/proxy/groups'),
   testSearch: (
     payload: {
       query: string[]

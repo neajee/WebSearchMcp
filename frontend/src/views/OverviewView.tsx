@@ -19,7 +19,7 @@ import {
   HitRateCard,
   TopQueriesCard,
 } from '../components/OverviewCharts'
-import { ProxyHealthPanel } from '../components/HealthPanels'
+import { ProxyGroupHealthPanel } from '../components/HealthPanels'
 import {
   count,
   entryMeta,
@@ -273,24 +273,20 @@ export function OverviewView({
             aria-label="缓存可视化分析"
             className="grid grid-cols-12 gap-5 max-[1180px]:gap-4 max-md:gap-3.5"
           >
-            <div className="col-span-12 lg:col-span-8">
+            <div className="col-span-12 min-w-0 lg:col-span-8">
               <ActivityTrendCard data={data} />
             </div>
-            <div className="col-span-12 lg:col-span-4">
+            <div className="col-span-12 min-w-0 lg:col-span-4">
               <HitRateCard data={data} />
             </div>
-            <div className="col-span-12 lg:col-span-4">
+            <div className="col-span-12 min-w-0 lg:col-span-4">
               <CacheHealthCard data={data} />
             </div>
-            <div className="col-span-12 lg:col-span-8 xl:col-span-4">
+            <div className="col-span-12 min-w-0 lg:col-span-8 xl:col-span-4">
               <TopQueriesCard data={data} onOpenDetail={entryActions.onOpenDetail} />
             </div>
-            <div className="col-span-12 xl:col-span-4">
-              <ProxyHealthPanel
-                embedded
-                items={data ? (data.proxy_health ?? []) : null}
-                loading={loading}
-              />
+            <div className="col-span-12 min-w-0 xl:col-span-4">
+              <ProxyGroupHealthPanel embedded refreshKey={updatedAt?.getTime() ?? 0} />
             </div>
           </section>
 

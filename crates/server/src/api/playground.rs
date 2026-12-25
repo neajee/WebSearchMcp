@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
+use websearch_core::models::{ContentMode, ContentOptions};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -55,7 +56,28 @@ pub async fn test_search_stream(
     let pageno = value.get("pageno").and_then(Value::as_i64).unwrap_or(1);
     let time_range = string_value(&value.get("time_range").cloned().unwrap_or(Value::Null));
     let language = string_value(&value.get("language").cloned().unwrap_or(Value::Null));
-    let safesearch = value.get("safesearch").and_then(Value::as_i64).unwrap_or(0);
+    let safesearch = value.get("safesearch").and_then(Value::as_i64).unwrap_or(2);
+    let content_mode = match string_value(&value.get("content").cloned().unwrap_or(Value::Null)) {
+        None => ContentMode::None,
+        Some(text) => match ContentMode::parse(&text) {
+            Some(mode) => mode,
+            None => {
+                return json_error(
+                    "content must be one of none, highlight, full",
+                    StatusCode::BAD_REQUEST,
+                )
+            }
+        },
+    };
+    let content_chars = value
+        .get("content_chars")
+        .and_then(Value::as_u64)
+        .map(|item| item as usize);
+    let content_top_k = value
+        .get("content_top_k")
+        .and_then(Value::as_u64)
+        .map(|item| item as usize);
+    let content = ContentOptions::from_parts(content_mode, content_chars, content_top_k);
     let max_tokens = value
         .get("max_tokens")
         .and_then(Value::as_u64)
@@ -74,6 +96,7 @@ pub async fn test_search_stream(
                     time_range,
                     language,
                     safesearch,
+                    content,
                     Some(tx.clone()),
                 )
                 .await
@@ -89,6 +112,7 @@ pub async fn test_search_stream(
                     time_range,
                     language,
                     safesearch,
+                    content,
                     0,
                     Some(tx.clone()),
                     true,

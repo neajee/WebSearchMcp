@@ -1,6 +1,7 @@
 pub mod budget;
 pub mod config;
 pub mod engine_catalog;
+pub mod proxy;
 pub mod logging;
 pub mod models;
 pub mod ranking;

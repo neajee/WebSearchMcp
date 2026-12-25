@@ -103,7 +103,7 @@ docker compose up -d --build
 |---|---|---|
 | `BINARY_DOWNLOAD_PROXY` | 空 | 构建阶段下载上游二进制的 HTTP 代理 |
 | `OBSCURA_VERSION` | `0.2.9` | 固定的 Obscura 版本 |
-| `RUSTXNG_VERSION` | `0.70.1` | 固定的 RustXNG 版本 |
+| `RUSTXNG_VERSION` | `1.4.1` | 固定的 RustXNG 版本 |
 | `OBSCURA_BASE_URL` | GitHub Releases | Obscura 下载镜像地址 |
 | `RUSTXNG_BASE_URL` | GitHub Releases | RustXNG 下载镜像地址 |
 
@@ -128,9 +128,20 @@ docker compose build \
 | `OBSCURA_MCP_URL` | 空（supervisor 注入） | 常驻 Obscura 浏览器会话地址 |
 | `OBSCURA_RENDER_URLS` | 空（supervisor 注入） | 渲染 worker MCP 地址，逗号分隔 |
 | `OBSCURA_RENDER_PROXIES` | 空（supervisor 注入） | 与渲染 worker 对齐的代理标签 |
-| `OUTBOUND_PROXY` | 空 | 默认出站代理，同时供 RustXNG 使用 |
-| `FETCH_PROXIES` | 空 | 静态 HTTP 抓取代理轮换列表 |
+| `OUTBOUND_PROXY` | 空 | 手动/旧式出站代理；配置 `PROXY_SUBSCRIPTIONS` 后由 supervisor 自动覆盖为本地 Rust 代理核心端口 |
+| `FETCH_PROXIES` | 空 | 静态 HTTP 抓取代理列表；配置 `PROXY_SUBSCRIPTIONS` 后自动覆盖为本地 Rust 代理核心端口 |
 | `OBSCURA_PROXY` | 空 | Obscura 代理或逗号分隔列表；默认使用 `OUTBOUND_PROXY`，否则从第一个抓取代理推导 HTTP `7890` |
+| `PROXY_SUBSCRIPTIONS` | 空 | 独立导入的机场订阅列表（`名称=URL` 或裸 URL，逗号/换行分隔）；设置后启用内置 Rust 代理核心 |
+| `PROXY_CORE_BIN` | `/opt/meow/meow` | Rust 代理核心可执行文件（meow-rs）路径 |
+| `PROXY_CORE_PORT` | `29484` | 本地 Rust 代理核心监听端口（仅绑定 127.0.0.1） |
+| `PROXY_CORE_DATA_DIR` | `/data/mcp/proxy-core` | 代理核心生成配置、订阅缓存与 provider 数据目录 |
+| `EXA_ENABLED` | `true` | 是否启用 Exa 下游搜索；默认使用 Exa 免费无 Key MCP（`web_search_exa`），结果作为 `engine: "exa"` 合并排序 |
+| `EXA_MCP_URL` | `https://mcp.exa.ai/mcp` | Exa hosted MCP 地址（免费限速；可替换为 EU 端点） |
+| `EXA_PROXY` | 空 | 可选 Exa MCP 请求代理（如 `http://127.0.0.1:29484`）；默认直接连接官方 API 端点 |
+| `EXA_API_KEY` | 空 | 可选 Exa API Key；设置后以 `x-api-key` 转发以使用账户额度 |
+| `EXA_NUM_RESULTS` | `8` | 每次 Exa 搜索返回结果数（1–20） |
+| `EXA_TIMEOUT_MS` | `8000` | Exa MCP 单次请求超时（毫秒） |
+| `EXA_MIN_INTERVAL_MS` | `2000` | 两次 Exa 请求的最小间隔（毫秒），避免触发免费限速 |
 | `FETCH_TIMEOUT` | `20` | 静态抓取超时（秒） |
 | `FETCH_PROXY_TIMEOUT` | `2` | 单代理静态抓取超时（秒） |
 | `FETCH_CONCURRENCY` | `8` | 最大并发抓取数 |
@@ -139,6 +150,8 @@ docker compose build \
 | `RENDER_ENABLED` | `1` | 是否启用 Obscura 渲染 |
 | `RENDER_TIMEOUT_MS` | `8000` | HTTP 内容无效/缺失后的独立渲染超时（毫秒） |
 | `RENDER_CONCURRENCY` | `2` | 常驻 Obscura 渲染 worker 数量（1–4） |
+| `SEARCH_CONCURRENCY` | `2` | 同时发往 RustXNG 的上游搜索并发上限（1–5），压低批量查询突发 |
+| `SEARCH_MIN_INTERVAL_MS` | `1000` | 两次上游搜索启动的最小间隔（毫秒），配合 RustXNG host spacing 降低触发封禁概率 |
 | `MCP_CORS_ORIGINS` | localhost 列表 | 允许的 CORS 来源，逗号分隔 |
 | `MCP_LOG_LEVEL` | `INFO` | 日志级别 |
 | `MCP_LOG_RETENTION_DAYS` | `30` | 日志保留天数；`0` 关闭按时间清理 |
@@ -147,6 +160,22 @@ docker compose build \
 | `SEARCH_CACHE_BACKUP_KEEP` | `7` | 备份保留文件数 |
 
 运行时设置（TTL 规则、过期兜底、抓取缓存时长、模糊阈值、代理和域名规则）保存在数据库同目录的 `runtime-settings.json`，可在控制台修改并立即生效。
+
+## 独立 Rust 代理核心（meow-rs）
+
+WebSearch 不再依赖 mihomo 容器或其规则端口，而是在 supervisor 内直接管理一个独立的 Rust 代理核心 [meow-rs 0.33.3](https://github.com/meow-rs/meow-rs)（Clash/mihomo 兼容的 Rust 实现，支持 VLESS/REALITY、Hysteria2、Trojan、Shadowsocks、VMess 等订阅协议）：
+
+- 在 `.env` 用 `PROXY_SUBSCRIPTIONS` 单独导入多个机场订阅，格式：逗号分隔的 `名称=订阅URL` 或裸 `订阅URL`（例如 `sub1=https://...,sub2=https://...`）；订阅地址只保存在 `.env`，不提交仓库。
+- supervisor 启动时生成 `/data/mcp/proxy-core/config.yaml`，由 meow 自行下载/定时刷新订阅节点，并监听本地 `127.0.0.1:29484`（`PROXY_CORE_PORT`）。`OUTBOUND_PROXY`、`FETCH_PROXIES`、Obscura 代理全部由 supervisor 覆盖为这个本地核心端口，不保留本地代理兜底；核心启动失败时服务拒绝启动，避免回退直连。
+- 生成的规则按域名做粘性分流，把不同引擎分到不同地区 `load-balance + consistent-hashing` 组（节点自动来自全部已导入订阅，新增订阅节点自动加入）：
+  - `duckduckgo.com` → `search-sg`
+  - `brave.com` / `search.brave.com` / `api.github.com` / `githubusercontent.com` → `search-jp`
+  - `mojeek.com` / `qwant.com` / `crossref.org` / `crates.io` / `packagist.org` → `search-eu`
+  - `yandex.com` / `startpage.com` / `stackoverflow.com` / `stackexchange.com` / `arxiv.org` / `semanticscholar.org` / `pubmed.ncbi.nlm.nih.gov` / `pypi.org` → `search-us`
+  - `npmjs.com` / `npmjs.org` → `search-sg`
+  - 中文引擎和国内站点（`cn.bing.com`、`so.com`、`sogou.com`、`baidu.com`、`*.cn` 等）走 `DIRECT`；其余抓取域名走 `search-default` 哈希负载均衡组。
+- 订阅持久化在 `/data/mcp/proxy-core/subscriptions.json`，控制台「设置 → 抓取代理」支持订阅增删改/启停、节点数与更新时间查看、手动刷新，以及按分组查看各 IP 组的节点、存活状态、延迟、所属订阅和当前命中节点；保存后写入 `reload.request` 由 supervisor 自动重载 meow。meow 的只读控制 API 监听 `127.0.0.1:29485`（`PROXY_CORE_API_PORT`）。
+- 同一域名固定哈希到同一节点以保持会话稳定，不同引擎分散到不同节点/订阅；`meow` 维护节点健康状态和订阅更新。`meow` 进程由 supervisor 拉起并在异常退出时自动重启，服务停止时一并清理。
 
 ## MCP 工具
 
@@ -161,10 +190,17 @@ MCP 接口为 `/mcp`（Streamable HTTP，无状态 JSON-RPC），支持 `initial
 - 始终包含：`queries`、`requested_filters`、`applied_filters`、`unsupported_filters`、`per_query`、`results`、`page_size`、`has_more`、`total_available`、`engines`、`duplicates`、`diagnostics`、`timings`（`cache_ms`/`rustxng_ms`/`total_ms`）、`cache_status`、`stale`、`from_cache`、`warnings`。
 - 每条结果始终包含 `query_index`、`rank`、`score`、`title`、`url`、`snippet`、`engine`、`engines`、`published_date`（`YYYY-MM-DD` 或 `null`）。结果按 `(query_index, rank)` 排序；每个查询的 `rank` 从 1 开始，score 仅在同一查询内可比。
 - `per_query[i]` 包含 `query_index`、`query`、`result_count`、`timings`、`diagnostics`、`warnings`、`cache_status`、`stale`（及可选 `error`）。
-- `diagnostics.code` 取值：`ok`、`no_match`、`filtered_out`、`all_engines_failed`、`rate_limited`、`unsupported_combination`、`empty_query`；结果为空时绝不为 `ok`。`diagnostics.dropped` 分别统计 `outside_time_range`、`unknown_date`、`duplicate`、`unsupported_filter`；`engines_failed` 列出失败引擎；`unsupported_filters` 对每个不支持的过滤条件给出说明。
+- `diagnostics.code` 取值：`ok`、`no_match`、`filtered_out`、`all_engines_failed`、`rate_limited`、`unsupported_combination`、`empty_query`；结果为空时绝不为 `ok`。`diagnostics.dropped` 分别统计 `outside_time_range`、`unknown_date`、`duplicate`、`unsupported_filter`、`low_relevance`、`adult`、`ad`；`engines_failed` 列出失败引擎；`unsupported_filters` 对每个不支持的过滤条件给出说明。
 - `engines` 包含 `requested`、`selected`、`succeeded`、`contributed` 和 `stats`（`name`、`status`=`ok|timeout|error|rate_limited|skipped`、`ms`、`returned`、`kept`）。
 - 可选的 `max_tokens` 会按估算 Token 预算裁剪响应结果，超出部分从末尾移除并附带告警；若全部被裁剪则 diagnostics 置为 `filtered_out`。
+- Exa 下游：默认通过 Exa 免费 hosted MCP（`https://mcp.exa.ai/mcp` 的 `web_search_exa`，无需 API Key）作为独立引擎接入，与 RustXNG 并发检索后统一去重、相关度重排与缓存；结果数量/超时/最小间隔可通过 `EXA_*` 环境变量调整，遇到 429 会冷却 60 秒并自动跳过，不影响其他引擎。
+- 查询建议：硬件/技术问题优先使用简洁英文关键词（如 `MI50 amber LED Instinct`、`X99 Q-code b4`）并配合 `categories=["it"]` 或 `["general","it"]` 限定引擎；中文社区问题可直接用中文关键词。`cnbing` 与 `360search` 同时归入 `general`、`it` 分类，`categories=["it"]` 也会包含这两个中文引擎以及 GitHub/Stack Overflow 等技术引擎。
+- 可选两段式内容增强：`content="none"|"highlight"|"full"`（默认 `none`）、`content_chars`、`content_top_k`。`highlight` 对前 N 条结果（默认 5 条）走静态 HTTP 抓取 + readability 正文抽取/清洗，并截断到 `content_chars`（默认 800）；`full` 对前 N 条（默认 3 条）返回清洗后的整页 Markdown（默认上限 12000 字），仅当静态 HTTP 缺失/JS 壳时才回退 Obscura 渲染。启用后每个命中结果的 `SearchResult` 增加可选 `content` 字段，默认 `none` 时响应结构不变；内容模式与字数/条数参与缓存键。
 - 去重时会规范化 URL（去 fragment、`www.`、尾部 `/`）和 arXiv 版本号（`1707.01378` 与 `1707.01378v1` 视为同一篇），保留分数最高的结果，合并数量计入 `duplicates`。
+- 相关度使用 BM25（标题词频加权，结合 snippet/URL）叠加查询词覆盖率、完整短语奖励和型号/品牌等 ASCII 特征词奖励重新排序；没有任何有效查询词匹配的结果会被过滤并计入 `diagnostics.dropped.low_relevance`。中文查询按 CJK bigram 分词，型号词（如 `MI50`、`X99`、`rb`）权重更高。
+- 缓存 payload 带质量版本标记，排序/引擎策略升级后旧缓存自动失效并重新检索。
+- 安全过滤会移除色情/成人站点与关键词、赌博刷单等垃圾信息（`dropped.adult`）以及带广告/赞助标识或广告跳转域名的结果（`dropped.ad`）；`safesearch` 默认值为 `2`（严格）。主动查询此类内容时传 `safesearch: 0` 可关闭成人/垃圾过滤（Bing 的 `adlt` 也会随 `0/1/2` 变为关闭/适中/严格），`safesearch: 1` 仅过滤成人/垃圾内容；广告过滤在所有级别保持开启。
+- 结果缺少有效查询词匹配或缺少 `MI50`、`X99` 等特征型号时会被丢弃并计入 `dropped.low_relevance`。
 - `applied_filters` 只包含真正生效的过滤条件；不支持的条件只出现在 `unsupported_filters` 并在 diagnostics 中说明。`time_range` 会丢弃超范围和无日期结果并分别计数。
 - 缓存条目连同 diagnostics、引擎统计和 warnings 一起存储，命中时原样返回（`cache_status: "hit"`、`from_cache: true`，不清空 warnings）。批量部分命中使用 `cache_status: "mixed"`，并在每个 `per_query[i]` 给出各自状态。
 - 相似缓存命中先发 `partial` 增量缓存结果，再向后端搜索刷新并追加去重后的缓存补充结果（最多 20 条），最后发 `done`。
@@ -212,9 +248,17 @@ MCP `POST /mcp` 的单条 `web_search` 始终返回 SSE（`event: message` JSON-
 - `GET /cache/fetches`、`GET /cache/logs`、`GET /cache/health`
 - `GET|PUT /cache/settings`
 - `GET|PUT|DELETE /cache/searxng/engines`（兼容 RustXNG 引擎管理接口）
+- `GET|PUT /cache/proxy/subscriptions`、`POST /cache/proxy/subscriptions/refresh`、`GET /cache/proxy/groups`
 - `POST /search`、`POST /fetch`
 
-修改类接口要求同源 `Origin` 请求头。引擎接口读取 RustXNG `/config`，并合并内置的 RustXNG 引擎目录（共 178 项，包含默认启用引擎和 Bing 等可选禁用引擎，位于 `websearch-core` crate），将覆盖写入 `searxng-engine-overrides.json`，通过标记文件通知 supervisor 重启 RustXNG，并报告应用状态。`deploy/settings.yml` 默认启用了 Bing。
+修改类接口要求同源 `Origin` 请求头。引擎接口读取 RustXNG `/config`，并合并内置的 RustXNG 引擎目录（共 178 项，包含默认启用引擎和 Bing 等可选禁用引擎，位于 `websearch-core` crate），将覆盖写入 `searxng-engine-overrides.json`，通过标记文件通知 supervisor 重启 RustXNG，并报告应用状态。`deploy/settings.yml` 采用低 QPS、防封导向配置：
+
+- 默认 `general` 使用 `cnbing`、`xpath` 版 `360search`、`wikipedia`、`doc catalog`（RustXNG 1.4.1 新增官方文档目录引擎）以及 Exa；`categories=["it"]` 为 `cnbing`、`360search`、`github`、`stack overflow`、`doc catalog`（5 个，另含 Exa）；`categories=["science"]` 为 `arxiv`、`crossref`、`semantic scholar`、`pubmed`（4 个）；`categories=["packages"]` 为 `crates.io`、`npm`、`pypi`、`packagist`（4 个）。
+- 被当前出口 IP 拦截/限流的 `duckduckgo`、`brave`、`mojeek`、`yandex`、`qwant`、`quark` 保持启用但移入 `web` 分类，不再参与每次默认查询；显式传 `categories=["web"]` 或 `engines=[...]` 时才访问，避免反复触发验证码。
+- `mdn`、`wiby`、`mwmbl`、`wikipedia entities/any words`、`wikidata`、`wikispecies`、`repology`、`europepmc`、`hex`、`rubygems`、`e-gov laws`、`www.bing.com` 已禁用；RustXNG 1.4.1 移除了旧内置 `baidu`/`sogou`/`360search` 类型，因此 `360search` 改为自定义 XPath 引擎，`baidu`/`sogou` 不再配置。
+- 防封参数：`search.timeout_limit=3.0`；`ban_time_on_fail=300`、`max_ban_time_on_fail=3600`；`suspended_times` 对 CAPTCHA/Access denied 挂起 7200s、Too many requests 1800s、Timeout 300s；`outgoing.host_spacing_ms=1200` 并对 Bing/360/Sogou 设 1800ms、对敏感站点设 3000ms；`outgoing.retries=0` 失败后不自动重试。服务层 `SEARCH_CONCURRENCY=2` 限制并发、`SEARCH_MIN_INTERVAL_MS=1000` 限制全局启动间隔，熔断器按失败原因冷却（CAPTCHA/拒绝 1 小时起、超时 180 秒起，最长 6 小时，并尊重 RustXNG 返回的剩余挂起时间）。
+- 缓存默认长时间复用（默认 TTL 720h），相同查询优先命中缓存不重复打上游。若后续配置 Brave Search API key，可优先启用官方 API 源以进一步避免消耗 IP 信誉。
+- RustXNG 1.4.1 未提供 Google/Startpage/Reddit/YouTube/ArchWiki 可用引擎类型，且这些页面经当前代理需要 JS 或触发反爬验证。`safesearch` 由服务端内容过滤对所有结果统一执行。
 
 ## 存储后端与备份
 

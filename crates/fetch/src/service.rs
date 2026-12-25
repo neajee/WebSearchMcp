@@ -124,6 +124,16 @@ impl FetchService {
         self.render_pool.clone()
     }
 
+    /// Best-effort proxy port label for errors raised after proxy selection but
+    /// before a FetchOutcome exists (so failures are not mislabelled as direct).
+    pub fn error_proxy_port_hint(&self) -> Option<String> {
+        let runtime = self.settings.snapshot();
+        runtime
+            .fetch_proxies
+            .first()
+            .and_then(|proxy| HttpFetcher::proxy_port(Some(proxy)))
+    }
+
     fn cache_seconds(&self) -> f64 {
         self.settings.snapshot().fetch_cache_hours as f64
     }
@@ -361,10 +371,11 @@ impl FetchService {
         status: Option<i64>,
         elapsed_ms: i64,
         proxy_port: Option<&str>,
+        proxy_route: Option<&str>,
         error_type: Option<&str>,
     ) {
         self.db
-            .record_fetch(url, status, elapsed_ms, proxy_port, error_type)
+            .record_fetch(url, status, elapsed_ms, proxy_port, proxy_route, error_type)
             .await;
     }
 

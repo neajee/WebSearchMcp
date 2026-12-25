@@ -2599,6 +2599,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.10.9",
  "tokio",
  "unicode-normalization",
@@ -2647,7 +2648,10 @@ dependencies = [
  "tokio",
  "url",
  "websearch-core",
+ "websearch-fetch",
  "websearch-storage",
+ "wreq",
+ "wreq-util",
 ]
 
 [[package]]

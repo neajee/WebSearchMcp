@@ -9,11 +9,154 @@ search:
   formats:
     - html
     - json
+  safe_search: 2
+  # Keep per-engine budget short and suspend banned/rate-limited engines long
+  # enough that they are not hammered while the egress IP is marked.
   timeout_limit: 3.0
   early_stop_grace: 0.75
-  ban_time_on_fail: 60
-  max_ban_time_on_fail: 600
+  ban_time_on_fail: 300
+  max_ban_time_on_fail: 3600
+  suspended_times:
+    SearxEngineCaptcha: 7200
+    SearxEngineAccessDenied: 7200
+    SearxEngineTooManyRequests: 1800
+    SearxEngineTimeout: 300
+
+# Low-QPS outgoing policy: at most one request per host every 1.2s by default,
+# slower for CAPTCHA-sensitive hosts, and no automatic retries after failure.
+outgoing:
+  identified_ua: true
+  host_spacing_ms: 1200
+  host_spacing_overrides:
+    "cn.bing.com": 1800
+    "www.so.com": 1800
+    "www.sogou.com": 1800
+    "www.baidu.com": 3000
+    "quark.sm.cn": 3000
+    "html.duckduckgo.com": 3000
+    "search.brave.com": 3000
+    "www.mojeek.com": 3000
+    "yandex.com": 3000
+    "www.qwant.com": 3000
+    "api.github.com": 1200
+  retries: 0
+  request_timeout: 3.0
+  max_request_timeout: 8.0
 
 engines:
+  # ---------------------------------------------------------------------
+  # Noisy / low-value engines: disabled globally.
+  # ---------------------------------------------------------------------
+  - name: "mdn"
+    disabled: true
+  - name: "wiby"
+    disabled: true
+  - name: "mwmbl"
+    disabled: true
+  - name: "wikipedia entities"
+    disabled: true
+  - name: "wikipedia any words"
+    disabled: true
+  - name: "wikidata"
+    disabled: true
+  - name: "wikispecies"
+    disabled: true
+  - name: "repology"
+    disabled: true
+  - name: "europepmc"
+    disabled: true
+  - name: "hex"
+    disabled: true
+  - name: "rubygems"
+    disabled: true
+
+  # ---------------------------------------------------------------------
+  # Fallback web engines. They stay enabled for explicit categories=["web"]
+  # / engines requests, but are not in the default "general" pool so a dirty
+  # egress IP does not get hammered by CAPTCHA/denied services on every query.
+  # ---------------------------------------------------------------------
+  - name: "duckduckgo"
+    categories: ["web"]
+    disabled: false
+  - name: "brave"
+    categories: ["web"]
+    disabled: false
+  - name: "mojeek"
+    categories: ["web"]
+    disabled: false
+  - name: "yandex"
+    categories: ["web"]
+    disabled: false
+  - name: "qwant"
+    categories: ["web"]
+    disabled: false
+  - name: "quark"
+    categories: ["web"]
+    disabled: false
+
+  # Google/Startpage/Reddit/YouTube/ArchWiki are not exposed as engine types
+  # in RustXNG 0.70.1 here (Google/Startpage/Reddit pages also require JS or
+  # return anti-bot challenges through the proxy).
+
+  # ---------------------------------------------------------------------
+  # Chinese engines: default general pool = cnbing + 360search + sogou +
+  # wikipedia (4 engines). Bing zh-CN and 360 also serve categories=["it"]
+  # hardware/technical queries.
+  # ---------------------------------------------------------------------
   - name: "bing"
+    disabled: true
+  - name: "cnbing"
+    engine: "xpath"
+    shortcut: "cnbi"
+    categories: ["general", "web", "it"]
+    search_url: "https://cn.bing.com/search?q={query}&mkt=zh-CN{time_range}{safe_search}"
+    safesearch_map:
+      0: ""
+      1: "&adlt=moderate"
+      2: "&adlt=strict"
+    results_xpath: "//li[contains(@class, 'b_algo')]"
+    url_xpath: ".//h2/a/@href"
+    title_xpath: ".//h2"
+    content_xpath: ".//div[contains(@class, 'b_caption')]/p"
+    language_support: true
+    safesearch: true
+    disabled: false
+  - name: "360search"
+    engine: "xpath"
+    shortcut: "so360"
+    categories: ["general", "it"]
+    search_url: "https://www.so.com/s?q={query}"
+    results_xpath: "//li[contains(@class, 'res-list')]"
+    url_xpath: ".//h3[contains(@class, 'res-title')]/a/@data-mdurl"
+    title_xpath: ".//h3[contains(@class, 'res-title')]"
+    content_xpath: ".//p[contains(@class, 'res-desc')]"
+    language_support: true
+    safesearch: true
+    disabled: false
+  - name: "e-gov laws"
+    disabled: true
+
+  # ---------------------------------------------------------------------
+  # Technical / packages / science: each category has 4 engines by default.
+  # ---------------------------------------------------------------------
+  - name: "hackernews"
+    categories: ["news"]
+    disabled: false
+  - name: "github"
+    disabled: false
+  - name: "stack overflow"
+    disabled: false
+  - name: "crates.io"
+    categories: ["packages", "cargo"]
+    disabled: false
+  - name: "npm"
+    categories: ["packages"]
+    disabled: false
+  - name: "pypi"
+    categories: ["packages"]
+    disabled: false
+  - name: "packagist"
+    categories: ["packages"]
+    disabled: false
+  - name: "pubmed"
     disabled: false

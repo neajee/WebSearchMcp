@@ -152,3 +152,9 @@ export function shortUrl(value: string): string {
     return value
   }
 }
+
+export function formatRate(value: number | null | undefined): string {
+  const numeric = Number.isFinite(value ?? NaN) ? (value as number) : 0
+  const clamped = Math.min(100, Math.max(0, numeric))
+  return `${clamped.toFixed(1)}%`
+}

@@ -91,9 +91,46 @@ pub fn looks_like_js_shell(html: &str, markdown: &str) -> bool {
     spa_root_pattern().is_match(html) && markdown_length < 250
 }
 
+fn block_pattern(tag: &str) -> &'static Regex {
+    static ARTICLE: OnceLock<Regex> = OnceLock::new();
+    static MAIN: OnceLock<Regex> = OnceLock::new();
+    match tag {
+        "article" => ARTICLE.get_or_init(|| {
+            Regex::new(r"(?is)<article\b[^>]*>(.*?)</article\s*>").unwrap()
+        }),
+        _ => MAIN.get_or_init(|| Regex::new(r"(?is)<main\b[^>]*>(.*?)</main\s*>").unwrap()),
+    }
+}
+
+fn visible_text_len(html: &str) -> usize {
+    let text = tag_pattern().replace_all(html, " ");
+    let text = unescape_html(&whitespace_pattern().replace_all(&text, " ").trim());
+    text.chars().count()
+}
+
+/// Readability-style main content extraction: prefer the largest `<article>`
+/// or `<main>` block when it contains substantial text, otherwise keep the
+/// cleaned full document.
+fn extract_main_content(html: &str) -> Option<String> {
+    for tag in ["article", "main"] {
+        let pattern = block_pattern(tag);
+        let best = pattern
+            .captures_iter(html)
+            .filter_map(|captures| captures.get(1).map(|value| value.as_str()))
+            .max_by_key(|block| visible_text_len(block));
+        if let Some(block) = best {
+            if visible_text_len(block) >= 80 {
+                return Some(block.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub fn to_markdown(html: &str, max_chars: usize) -> (String, bool) {
     let cleaned = strip_scripts(html);
-    let markdown = html2md::parse_html(&cleaned);
+    let main = extract_main_content(&cleaned).unwrap_or(cleaned);
+    let markdown = html2md::parse_html(&main);
     let markdown = blank_lines_pattern()
         .replace_all(markdown.trim(), "\n\n")
         .trim()
@@ -160,6 +197,18 @@ mod tests {
         assert!(!stripped.contains("Copyright"));
         assert!(!stripped.contains("Ad"));
         assert!(stripped.contains("Useful content"));
+    }
+
+    #[test]
+    fn prefers_article_main_content_over_page_chrome() {
+        let paragraph = "This is the real article body with enough detail about MI50 indicator lights and diagnostics. ".repeat(2);
+        let html = format!(
+            "<html><body><div class=\"promo\">Promotional sidebar noise</div><article><h1>MI50 Guide</h1><p>{paragraph}</p></article><footer>Footer links</footer></body></html>"
+        );
+        let (markdown, _) = to_markdown(&html, 5000);
+        assert!(markdown.contains("MI50 Guide"));
+        assert!(markdown.contains("real article body"));
+        assert!(!markdown.contains("Promotional sidebar noise"));
     }
 
     #[test]

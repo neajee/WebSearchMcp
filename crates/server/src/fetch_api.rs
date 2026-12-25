@@ -139,6 +139,8 @@ async fn fetch_one(
     {
         Ok(outcome) => {
             let ms = started.elapsed().as_millis() as i64;
+            let (_, route_label) = websearch_core::proxy::resolve_proxy_route(&outcome.url);
+            let proxy_route = outcome.proxy_port.as_ref().map(|_| route_label.to_string());
             if outcome.cache_status != "hit" {
                 state
                     .fetch
@@ -147,6 +149,7 @@ async fn fetch_one(
                         outcome.status,
                         ms,
                         outcome.proxy_port.as_deref(),
+                        proxy_route.as_deref(),
                         None,
                     )
                     .await;
@@ -179,6 +182,7 @@ async fn fetch_one(
                     cached_at: outcome.cached_at,
                     content_type: Some(outcome.content_type),
                     proxy_port: outcome.proxy_port,
+                    proxy_route,
                     max_chars: outcome.max_chars,
                     max_tokens: outcome.max_tokens,
                     truncated: outcome.truncated,
@@ -190,16 +194,32 @@ async fn fetch_one(
         }
         Err(error) => {
             let ms = started.elapsed().as_millis() as i64;
+            let error_code = classify_fetch_error(&error);
+            let proxy_port = state.fetch.error_proxy_port_hint();
+            let (_, route_label) = websearch_core::proxy::resolve_proxy_route(&target.url);
+            let proxy_route = proxy_port.as_ref().map(|_| route_label.to_string());
             state
                 .fetch
-                .record_fetch(&target.url, None, ms, None, Some("FetchError"))
+                .record_fetch(
+                    &target.url,
+                    None,
+                    ms,
+                    proxy_port.as_deref(),
+                    proxy_route.as_deref(),
+                    Some(error_code),
+                )
                 .await;
             state.logger.log(
                 "ERROR",
                 "websearch_mcp.fetch",
                 "fetch failed",
                 Some("fetch.failed"),
-                json!({"elapsed_ms": ms, "error_type": classify_fetch_error(&error)}),
+                json!({
+                    "elapsed_ms": ms,
+                    "error_type": error_code,
+                    "proxy_port": proxy_port,
+                    "message": error.chars().take(300).collect::<String>()
+                }),
             );
             (
                 index,
@@ -215,12 +235,13 @@ async fn fetch_one(
                     warning: None,
                     cached_at: None,
                     content_type: None,
-                    proxy_port: None,
+                    proxy_port,
+                    proxy_route,
                     max_chars: target.max_chars,
                     max_tokens: target.max_tokens,
                     truncated: false,
                     ms,
-                    error_code: Some(classify_fetch_error(&error).to_string()),
+                    error_code: Some(error_code.to_string()),
                     message: Some(error),
                 },
             )

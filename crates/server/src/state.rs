@@ -25,13 +25,20 @@ impl AppState {
             .expect("failed to open storage backend");
         let (log_tx, log_rx) = tokio::sync::mpsc::unbounded_channel();
         let logger = ServiceLogger::new(log_tx);
+        let fetch = FetchService::new(config.clone(), db.clone(), settings.clone(), logger.clone());
         let search = SearchService {
             db: db.clone(),
             rustxng: websearch_search::RustXngClient::new(config.rustxng_url.clone()),
             settings: Arc::new(settings.clone()),
             logger: logger.clone(),
+            fetch: fetch.clone(),
+            upstream_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                config.search_concurrency.max(1),
+            )),
+            upstream_spacing: Arc::new(tokio::sync::Mutex::new(tokio::time::Instant::now())),
+            search_min_interval_ms: config.search_min_interval_ms,
+            exa: websearch_search::exa::ExaClient::new(&config),
         };
-        let fetch = FetchService::new(config.clone(), db.clone(), settings.clone(), logger.clone());
         let state = Self {
             config,
             db,

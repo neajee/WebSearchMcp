@@ -188,6 +188,7 @@ impl SqliteStore {
                     status INTEGER,
                     elapsed_ms INTEGER NOT NULL,
                     proxy_port TEXT,
+                    proxy_route TEXT,
                     error_type TEXT,
                     created_at TEXT NOT NULL
                 );
@@ -218,7 +219,11 @@ impl SqliteStore {
                 );
                 "#,
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        // Upgrade older SQLite databases created before proxy_route existed.
+        let connection = self.lock();
+        let _ = connection.execute("ALTER TABLE fetch_events ADD COLUMN proxy_route TEXT", []);
+        Ok(())
     }
 }
 
@@ -857,11 +862,20 @@ impl Store for SqliteStore {
         status: Option<i64>,
         elapsed_ms: i64,
         proxy_port: Option<&str>,
+        proxy_route: Option<&str>,
         error_type: Option<&str>,
     ) {
         let _ = self.lock().execute(
-            "INSERT INTO fetch_events (url, status, elapsed_ms, proxy_port, error_type, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![url, status, elapsed_ms, proxy_port, error_type, now_iso()],
+            "INSERT INTO fetch_events (url, status, elapsed_ms, proxy_port, proxy_route, error_type, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                url,
+                status,
+                elapsed_ms,
+                proxy_port,
+                proxy_route,
+                error_type,
+                now_iso()
+            ],
         );
     }
 
@@ -905,7 +919,7 @@ impl Store for SqliteStore {
         let limit_index = values.len() - 1;
         let offset_index = values.len();
         let sql = format!(
-            "SELECT url, status, elapsed_ms, proxy_port, error_type, created_at
+            "SELECT url, status, elapsed_ms, proxy_port, proxy_route, error_type, created_at
              FROM fetch_events {where_sql} ORDER BY created_at DESC LIMIT ?{limit_index} OFFSET ?{offset_index}"
         );
         let mut records = Vec::new();
@@ -918,8 +932,9 @@ impl Store for SqliteStore {
                     status: row.get(1)?,
                     elapsed_ms: row.get(2)?,
                     proxy_port: row.get(3)?,
-                    error_type: row.get(4)?,
-                    created_at: row.get(5)?,
+                    proxy_route: row.get(4)?,
+                    error_type: row.get(5)?,
+                    created_at: row.get(6)?,
                 })
             }) {
                 records = rows.flatten().collect();

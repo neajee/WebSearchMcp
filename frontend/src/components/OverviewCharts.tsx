@@ -3,7 +3,7 @@ import { Activity, Database, Flame } from 'lucide-react'
 import type { DailyPoint, HotHit, OverviewData } from '../types'
 import { EmptyState } from './EmptyState'
 import { cx, dotClass } from '../lib/dom'
-import { count, formatBytes, formatDurationMs, formatMs, formatShortDate } from '../lib/format'
+import { count, formatBytes, formatDurationMs, formatMs, formatShortDate, formatRate } from '../lib/format'
 
 const CARD = 'flex min-w-0 flex-col border-t border-line pt-4'
 
@@ -248,6 +248,7 @@ export function ActivityTrendCard({ data }: { data: OverviewData | null }) {
   const active = days.filter((item) => dayTotal(item) > 0)
   const sparse = active.length > 0 && active.length < 4
   const today = new Date().toISOString().slice(0, 10)
+  const hitRate = formatRate(data.hit_rate_14d)
 
   return (
     <section className={cx(CARD, 'h-full')}>
@@ -267,7 +268,7 @@ export function ActivityTrendCard({ data }: { data: OverviewData | null }) {
       <div className="grid grid-cols-4 gap-3 border-b border-line pb-4 max-sm:grid-cols-2 max-sm:gap-y-3.5">
         <Kpi label="查询次数" value={count(data.total_lookups_14d)} />
         <Kpi label="命中次数" value={count(exact + similar)} />
-        <Kpi label="命中率" value={`${data.hit_rate_14d}%`} />
+        <Kpi label="命中率" value={hitRate} />
         <Kpi label="未命中" value={count(misses)} />
       </div>
 
@@ -390,7 +391,7 @@ export function HitRateCard({ data }: { data: OverviewData | null }) {
           label={`精确命中 ${exact}，相似命中 ${similar}，未命中 ${misses}`}
         >
           <span className="font-mono text-[30px] leading-none font-medium tracking-[-0.05em] tabular-nums text-fg">
-            {rate}%
+            {formatRate(rate)}
           </span>
           <span className="mt-1.5 text-xs text-fg-3">14 日命中率</span>
           <span className="mt-1 font-mono text-[11px] text-fg-4">
@@ -422,10 +423,17 @@ export function HitRateCard({ data }: { data: OverviewData | null }) {
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5 text-xs text-fg-3">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-line pt-3.5 text-xs text-fg-3">
         <span>
           累计命中{' '}
           <b className="font-mono font-medium text-fg-2">{count(data.exact_hits + data.similar_hits)}</b> 次
+        </span>
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <Database size={12} aria-hidden="true" />
+          数据库缓存{' '}
+          <b className="font-mono font-medium text-fg-2" title="当前数据库缓存占用空间">
+            {formatBytes(data.database_bytes)}
+          </b>
         </span>
         <span className="font-mono text-[11.5px]">
           精确 {count(data.exact_hits)} · 相似 {count(data.similar_hits)}
@@ -587,9 +595,8 @@ export function CacheHealthCard({ data }: { data: OverviewData | null }) {
       <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3.5 text-xs text-fg-3">
         <span className="inline-flex items-center gap-2 whitespace-nowrap">
           <Database size={13} aria-hidden="true" />
-          DuckDB · 过期保留 {graceRaw > 0 ? graceLabel : '关闭'}
+          过期保留 {graceRaw > 0 ? graceLabel : '关闭'}
         </span>
-        <span className="font-mono text-fg-2">{formatBytes(data.database_bytes)}</span>
       </div>
     </section>
   )
@@ -658,7 +665,7 @@ export function TopQueriesCard({
   onOpenDetail: (key: string) => void
 }) {
   if (!data) return <CardSkeleton height={190} />
-  const active = (data.hot_hits ?? []).filter((item) => item.total_hits > 0)
+  const active = (data.hot_hits ?? []).filter((item) => item.total_hits > 0).slice(0, 6)
 
   return (
     <section className={cx(CARD, 'h-full')}>

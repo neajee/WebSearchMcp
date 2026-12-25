@@ -3,8 +3,24 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const FAILURE_THRESHOLD: u32 = 1;
-const BASE_COOLDOWN: Duration = Duration::from_secs(60);
-const MAX_COOLDOWN: Duration = Duration::from_secs(600);
+const BASE_COOLDOWN: Duration = Duration::from_secs(120);
+const MAX_COOLDOWN: Duration = Duration::from_secs(21_600);
+
+fn base_cooldown_for_reason(reason: &str) -> Duration {
+    let lower = reason.to_lowercase();
+    if lower.contains("captcha")
+        || lower.contains("access denied")
+        || lower.contains("too many")
+        || lower.contains("rate")
+        || lower.contains("denied")
+    {
+        Duration::from_secs(3_600)
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        Duration::from_secs(180)
+    } else {
+        BASE_COOLDOWN
+    }
+}
 
 #[derive(Clone, Debug)]
 struct BreakerState {
@@ -69,7 +85,7 @@ impl EngineBreaker {
                 .consecutive_failures
                 .saturating_sub(FAILURE_THRESHOLD)
                 .min(4);
-            let cooldown = BASE_COOLDOWN
+            let cooldown = base_cooldown_for_reason(reason)
                 .saturating_mul(1u32 << exponent)
                 .min(MAX_COOLDOWN);
             state.open_until = Some(now + cooldown);
@@ -89,7 +105,7 @@ impl EngineBreaker {
             });
         state.consecutive_failures = state.consecutive_failures.max(1);
         let cooldown = Duration::from_secs(seconds_remaining)
-            .max(BASE_COOLDOWN)
+            .max(base_cooldown_for_reason(reason))
             .min(MAX_COOLDOWN);
         state.open_until = Some(now + cooldown);
         state.last_reason = reason.to_string();

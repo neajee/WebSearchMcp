@@ -3,8 +3,8 @@ import { Globe, Inbox, RefreshCw, RotateCcw, Search, SearchX, TriangleAlert } fr
 import { cacheApi } from '../api'
 import { PageHeader } from '../components/PageHeader'
 import { EmptyState, ErrorState, SkeletonRows } from '../components/EmptyState'
-import { ProxyHealthPanel } from '../components/HealthPanels'
-import type { CacheHealthResponse, FetchResponse, ViewName } from '../types'
+import { ProxyGroupHealthPanel } from '../components/HealthPanels'
+import type { FetchResponse, ViewName } from '../types'
 import { cx } from '../lib/dom'
 import { count, formatDateTime, formatShortDate } from '../lib/format'
 
@@ -25,30 +25,6 @@ export function FetchesView({ onNavigate }: FetchesViewProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [reloadTick, setReloadTick] = useState(0)
-  const [proxyHealth, setProxyHealth] = useState<CacheHealthResponse['proxies'] | null>(null)
-  const [healthLoading, setHealthLoading] = useState(true)
-  const [healthError, setHealthError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    setHealthLoading(true)
-    setHealthError('')
-    cacheApi
-      .health()
-      .then((response) => {
-        if (active) setProxyHealth(response.proxies ?? [])
-      })
-      .catch((err: unknown) => {
-        if (active) setHealthError(err instanceof Error ? err.message : '读取代理健康失败')
-      })
-      .finally(() => {
-        if (active) setHealthLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [reloadTick])
-
   useEffect(() => {
     let active = true
     setLoading(true)
@@ -101,13 +77,7 @@ export function FetchesView({ onNavigate }: FetchesViewProps) {
         </button>
       </PageHeader>
 
-      {healthLoading && !proxyHealth ? (
-        <ProxyHealthPanel items={null} loading />
-      ) : proxyHealth && proxyHealth.length ? (
-        <ProxyHealthPanel items={proxyHealth} loading={healthLoading} error={healthError} />
-      ) : healthError && !proxyHealth ? (
-        <ProxyHealthPanel items={null} loading={false} error={healthError} />
-      ) : null}
+      <ProxyGroupHealthPanel refreshKey={reloadTick} />
 
       <form
         className="mb-5"
@@ -203,7 +173,7 @@ export function FetchesView({ onNavigate }: FetchesViewProps) {
             <table className="w-full min-w-[860px] border-collapse text-[13px]">
               <thead>
                 <tr>
-                  {['URL', '状态', '耗时', '代理', '失败原因', '时间'].map((head) => (
+                  {['URL', '状态', '耗时', '线路', '失败原因', '时间'].map((head) => (
                     <th
                       key={head}
                       className="table-head px-3.5 py-3 text-left text-xs leading-[1.4] font-medium whitespace-nowrap text-fg-3 first:pl-[18px] last:pr-[18px]"
@@ -238,8 +208,10 @@ export function FetchesView({ onNavigate }: FetchesViewProps) {
                         {count(item.elapsed_ms)} ms
                       </td>
                       <td className="table-cell px-3.5 py-3.5 align-middle text-xs leading-[1.55] whitespace-nowrap text-fg-2 first:pl-[18px] last:pr-[18px]">
-                        {item.proxy_port ? (
-                          <span className="font-mono text-fg-3">:{item.proxy_port}</span>
+                        {item.proxy_route ? (
+                          <span className="text-[12.5px] text-fg-2">{item.proxy_route}</span>
+                        ) : item.proxy_port ? (
+                          <span className="text-fg-3">代理</span>
                         ) : (
                           <span className="text-fg-3">直连</span>
                         )}

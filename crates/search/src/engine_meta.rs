@@ -281,8 +281,11 @@ pub fn analyze_filters(
                 .filter(|engine| engine.enabled)
                 .collect();
         } else {
+            // safesearch is enforced by the service content filter for every
+            // selected engine, so it must not narrow away Chinese/blocked
+            // engines that lack engine-level safe-search parameters.
             let needs_narrowing =
-                requested_language.is_some() || requested_time_range.is_some() || safesearch > 0;
+                requested_language.is_some() || requested_time_range.is_some();
             if needs_narrowing {
                 let supporting: Vec<&EngineMeta> = base
                     .iter()
@@ -290,7 +293,6 @@ pub fn analyze_filters(
                     .filter(|meta| {
                         (requested_language.is_none() || meta.language_support)
                             && (requested_time_range.is_none() || meta.time_range_support)
-                            && (safesearch <= 0 || meta.safesearch)
                     })
                     .collect();
                 if !supporting.is_empty() {
@@ -308,9 +310,6 @@ pub fn analyze_filters(
                         }
                         if requested_time_range.is_some() {
                             narrowed_filters.push("time_range");
-                        }
-                        if safesearch > 0 {
-                            narrowed_filters.push("safesearch");
                         }
                     }
                     selected_meta = supporting;
@@ -388,24 +387,10 @@ pub fn analyze_filters(
             }
         }
         if safesearch > 0 {
-            match unsupported_engines_for(&selected_meta, |meta| meta.safesearch) {
-                None => {
-                    applied.insert("safesearch".to_string(), json!(safesearch));
-                }
-                Some(lacking) => {
-                    unsupported_filters.push("safesearch".to_string());
-                    let detail = if lacking.is_empty() {
-                        "safesearch filter could not be verified because engine capability metadata is unavailable.".to_string()
-                    } else {
-                        format!(
-                            "safesearch filter is not supported by all selected engines ({}); it was not treated as applied.",
-                            lacking.join(", ")
-                        )
-                    };
-                    warnings.push(detail.clone());
-                    unsupported_details.insert("safesearch".to_string(), detail);
-                }
-            }
+            // Enforced in the service by filter_blocked_content for every
+            // result regardless of whether an upstream engine supports a
+            // safe-search parameter.
+            applied.insert("safesearch".to_string(), json!(safesearch));
         }
     }
     applied.insert("pageno".to_string(), json!(pageno.max(1)));
@@ -476,6 +461,15 @@ mod tests {
         assert!(analysis.selection_narrowed);
         assert_eq!(analysis.unsupported_filters, Vec::<String>::new());
         assert_eq!(analysis.applied_filters["time_range"], json!("month"));
+    }
+
+    #[test]
+    fn safesearch_is_applied_without_narrowing_engines() {
+        let analysis = analyze_filters(&catalog(), &None, &None, &None, &None, 2, 1);
+        assert!(analysis.fatal_error.is_none());
+        assert_eq!(analysis.selected_engines.len(), 2);
+        assert_eq!(analysis.unsupported_filters, Vec::<String>::new());
+        assert_eq!(analysis.applied_filters["safesearch"], json!(2));
     }
 
     #[test]

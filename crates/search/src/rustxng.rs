@@ -242,6 +242,7 @@ impl RustXngClient {
                 published_date,
                 query_index: 0,
                 rank: 0,
+                content: None,
             });
         }
         let mut unresponsive_engines = Vec::new();
